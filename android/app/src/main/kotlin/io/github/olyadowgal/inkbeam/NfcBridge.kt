@@ -141,7 +141,7 @@ class NfcBridge(private val activity: Activity, messenger: BinaryMessenger) :
         } catch (e: IOException) {
             // Still reported: the first transceive fails with tag_lost.
             Log.w(TAG, "connect failed", e)
-        } catch (e: SecurityException) {
+        } catch (e: RuntimeException) {
             Log.w(TAG, "connect failed", e)
         }
         emit(mapOf("type" to "tag", "tagId" to connection.id))
@@ -154,7 +154,7 @@ class NfcBridge(private val activity: Activity, messenger: BinaryMessenger) :
             connection.isoDep.close()
         } catch (e: IOException) {
             Log.w(TAG, "close failed", e)
-        } catch (e: SecurityException) {
+        } catch (e: RuntimeException) {
             Log.w(TAG, "close failed", e)
         }
     }
@@ -173,11 +173,9 @@ class NfcBridge(private val activity: Activity, messenger: BinaryMessenger) :
                 main.post { result.success(value) }
             } catch (e: IOException) {
                 tagLost(result, e)
-            } catch (e: SecurityException) {
-                // Thrown when Android has already dropped the tag.
-                tagLost(result, e)
-            } catch (e: IllegalStateException) {
-                // Thrown when connect() failed on discovery.
+            } catch (e: RuntimeException) {
+                // SecurityException: Android has already dropped the tag. IllegalStateException:
+                // connect() failed on discovery. Any other must still be answered.
                 tagLost(result, e)
             }
         }
