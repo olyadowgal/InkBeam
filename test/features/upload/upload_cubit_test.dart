@@ -264,6 +264,30 @@ void main() {
       ],
     );
 
+    test('a second tap while the picker is open is ignored', () async {
+      final first = Completer<ui.Image?>();
+      when(() => photos.pick()).thenAnswer((_) => first.future);
+      final cubit = build()..emit(ready);
+      final choosing = cubit.onChoosePhotoTapped();
+      // image_picker answers a second call with already_active.
+      when(() => photos.pick()).thenThrow(PlatformException(code: 'already_active'));
+      await cubit.onChoosePhotoTapped();
+      first.complete(picked);
+      await choosing;
+      expect(cubit.state, UploadState(size: _size, photo: picked));
+      verify(() => photos.pick()).called(1);
+      await cubit.close();
+    });
+
+    test('a tap after the pick ends opens the picker again', () async {
+      when(() => photos.pick()).thenAnswer((_) async => null);
+      final cubit = build();
+      await cubit.onChoosePhotoTapped();
+      await cubit.onChoosePhotoTapped();
+      verify(() => photos.pick()).called(2);
+      await cubit.close();
+    });
+
     test('a recovered photo arriving after a newer pick does not replace it', () async {
       final recovered = Completer<ui.Image?>();
       when(() => photos.recoverLost()).thenAnswer((_) => recovered.future);

@@ -36,6 +36,9 @@ class UploadCubit extends Cubit<UploadState> {
   /// must not be dropped.
   NfcEvent? _waiting;
   bool _busy = false;
+
+  /// True from the tap until the chosen photo is decoded, or the pick is cancelled or fails.
+  bool _picking = false;
   bool _availabilitySeen = false;
   DateTime? _doneAt;
 
@@ -63,7 +66,17 @@ class UploadCubit extends Cubit<UploadState> {
     await Future.wait([_readAvailability(), _recoverPhoto()]);
   }
 
-  Future<void> onChoosePhotoTapped() => _loadPhoto(_photos.pick);
+  /// Ignored while the picker is open: image_picker would answer a second call with an error and drop the first
+  /// result.
+  Future<void> onChoosePhotoTapped() async {
+    if (_picking) return;
+    _picking = true;
+    try {
+      await _loadPhoto(_photos.pick);
+    } finally {
+      _picking = false;
+    }
+  }
 
   void onFramingStarted() {
     _framing++;
