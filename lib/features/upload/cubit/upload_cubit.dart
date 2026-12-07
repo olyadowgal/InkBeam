@@ -239,9 +239,10 @@ class UploadCubit extends Cubit<UploadState> {
       _update((s) => s.copyWith(status: UploadStatus.refreshFailed));
     } on TagLostException {
       _update((s) => s.copyWith(status: UploadStatus.noAnswer));
-    } on Exception catch (e) {
-      // ProtocolException, and platform failures the bridge did not map to a lost tag.
-      debugPrint('Transfer failed: $e');
+    } on Object catch (e, stack) {
+      // ProtocolException, platform failures the bridge did not map to a lost tag, and bugs: an Error must not
+      // leave the status stuck or stop the discoveries after it.
+      debugPrint('Transfer failed: $e\n$stack');
       _update((s) => s.copyWith(status: UploadStatus.noAnswer));
     } finally {
       await _closeTag(tag);
@@ -255,7 +256,7 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _saveScreenSize(ScreenSize size) async {
     try {
       await _settings.saveScreenSize(size);
-    } on Exception catch (e) {
+    } on Object catch (e) {
       debugPrint('Could not save the screen size: $e');
     }
   }
@@ -263,7 +264,7 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _closeTag(NfcTag tag) async {
     try {
       await tag.close();
-    } on Exception catch (e) {
+    } on Object catch (e) {
       debugPrint('Could not close the tag: $e');
     }
   }
@@ -271,7 +272,7 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _setKeepScreenOn(bool on) async {
     try {
       await _nfc.setKeepScreenOn(on);
-    } on Exception catch (e) {
+    } on Object catch (e) {
       debugPrint('Could not set keep-screen-on: $e');
     }
   }

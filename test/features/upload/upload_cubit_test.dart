@@ -654,6 +654,72 @@ void main() {
       );
     }
 
+    group('an `Error` instead of an `Exception`', () {
+      late _MockTag second;
+
+      setUp(() {
+        second = _MockTag();
+        when(() => second.close()).thenAnswer((_) async {});
+      });
+
+      Future<void> expectNoAnswerThenNextHandled(UploadCubit cubit) async {
+        await discover(tag);
+        expect(cubit.state.status, UploadStatus.noAnswer);
+        await discover(second);
+        verify(() => driver.probe(second)).called(1);
+      }
+
+      test('from `probe`: `noAnswer`, cleans up, the next discovery is handled', () async {
+        when(() => driver.probe(tag)).thenThrow(StateError('driver bug'));
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await expectNoAnswerThenNextHandled(cubit);
+        verify(() => tag.close()).called(1);
+        await cubit.close();
+      });
+
+      test('from `send`: `noAnswer`, cleans up', () async {
+        when(
+          () => driver.send(
+            tag,
+            any(),
+            onProgress: any(named: 'onProgress'),
+            onRefreshing: any(named: 'onRefreshing'),
+          ),
+        ).thenThrow(RangeError('driver bug'));
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await expectNoAnswerThenNextHandled(cubit);
+        verify(() => tag.close()).called(1);
+        verify(() => nfc.setKeepScreenOn(false)).called(2);
+        await cubit.close();
+      });
+
+      test('from keep-screen-on: the next discovery is still handled', () async {
+        when(() => nfc.setKeepScreenOn(any())).thenThrow(StateError('platform bug'));
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await discover(tag);
+        expect(cubit.state.status, UploadStatus.done);
+        clock = _start.add(const Duration(minutes: 1));
+        await discover(second);
+        verify(() => driver.probe(second)).called(1);
+        await cubit.close();
+      });
+
+      test('from closing the tag: the next discovery is still handled', () async {
+        when(() => tag.close()).thenThrow(StateError('platform bug'));
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await discover(tag);
+        expect(cubit.state.status, UploadStatus.done);
+        clock = _start.add(const Duration(minutes: 1));
+        await discover(second);
+        verify(() => driver.probe(second)).called(1);
+        await cubit.close();
+      });
+    });
+
     test('a non-IsoDep tag shows `notSupported`', () async {
       final cubit = build()..emit(ready);
       await cubit.onScreenOpened();
