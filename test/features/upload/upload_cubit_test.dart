@@ -925,7 +925,7 @@ void main() {
       );
     }
 
-    test('during a send, the status is not changed', () async {
+    test('switched off during a send: unchanged until the attempt ends, then `nfcOff`', () async {
       final probe = Completer<DeviceInfo>();
       when(() => driver.probe(any())).thenAnswer((_) => probe.future);
       final cubit = build()..emit(ready);
@@ -934,6 +934,23 @@ void main() {
       events.add(const AvailabilityChanged(NfcAvailability.off));
       await pumpEventQueue();
       expect(cubit.state.status, UploadStatus.reading);
+
+      probe.completeError(const TagLostException());
+      await pumpEventQueue();
+      expect(cubit.state.status, UploadStatus.nfcOff);
+      await cubit.close();
+    });
+
+    test('switched off and on again during a send: the outcome stays', () async {
+      final probe = Completer<DeviceInfo>();
+      when(() => driver.probe(any())).thenAnswer((_) => probe.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      events
+        ..add(const AvailabilityChanged(NfcAvailability.off))
+        ..add(const AvailabilityChanged(NfcAvailability.on));
+      await pumpEventQueue();
 
       probe.complete(_info(_size));
       await pumpEventQueue();

@@ -40,6 +40,9 @@ class UploadCubit extends Cubit<UploadState> {
   /// True from the tap until the chosen photo is decoded, or the pick is cancelled or fails.
   bool _picking = false;
   bool _availabilitySeen = false;
+
+  /// The newest availability reported while an attempt was running, shown once it ends if NFC was switched off.
+  NfcAvailability? _availabilityDuringAttempt;
   DateTime? _doneAt;
 
   /// Bumped whenever a preview being dithered or a photo being loaded goes stale.
@@ -151,9 +154,13 @@ class UploadCubit extends Cubit<UploadState> {
     }
   }
 
-  /// While an attempt runs its status stays on screen; NFC being switched off makes the attempt fail anyway.
+  /// While an attempt runs its status stays on screen; NFC being switched off makes the attempt fail anyway, and
+  /// is shown when it ends.
   void _showAvailability(NfcAvailability availability) {
-    if (_busy) return;
+    if (_busy) {
+      _availabilityDuringAttempt = availability;
+      return;
+    }
     final status = switch (availability) {
       NfcAvailability.unsupported => UploadStatus.noNfc,
       NfcAvailability.off => UploadStatus.nfcOff,
@@ -169,6 +176,8 @@ class UploadCubit extends Cubit<UploadState> {
       for (var discovery = _waiting; discovery != null && !isClosed; discovery = _waiting) {
         _waiting = null;
         await _handleDiscovery(discovery);
+        if (_availabilityDuringAttempt == NfcAvailability.off) _update((s) => s.copyWith(status: UploadStatus.nfcOff));
+        _availabilityDuringAttempt = null;
       }
     } finally {
       _busy = false;
