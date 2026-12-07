@@ -200,7 +200,8 @@ class UploadCubit extends Cubit<UploadState> {
       final Uint8List bytes;
       if (state.sendTestPattern) {
         bytes = _driver.encode(testStripes(device), device);
-      } else if (preview == null) {
+      } else if (preview == null || _picking) {
+        // While a new photo is on its way the old preview is not what the user wants sent.
         _update((s) => s.copyWith(status: UploadStatus.needPhoto));
         return;
       } else if (changed) {

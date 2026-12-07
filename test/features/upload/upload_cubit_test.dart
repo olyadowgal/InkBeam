@@ -446,6 +446,53 @@ void main() {
       verify: (_) => verifyNothingSent(),
     );
 
+    group('while a photo is being picked or decoded', () {
+      late Completer<ui.Image?> picked;
+
+      setUp(() {
+        picked = Completer<ui.Image?>();
+        when(() => photos.pick()).thenAnswer((_) => picked.future);
+      });
+
+      test('sends nothing: `needPhoto`, then the old preview is used again if the pick is cancelled', () async {
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        final choosing = cubit.onChoosePhotoTapped();
+        await discover(tag);
+        expect(cubit.state.status, UploadStatus.needPhoto);
+        verifyNothingSent();
+        verify(() => tag.close()).called(1);
+
+        picked.complete(null);
+        await choosing;
+        expect(cubit.state.preview, _preview);
+        clock = _start.add(const Duration(minutes: 1));
+        await discover(tag);
+        verifySent(tag, _encode(_preview));
+        await cubit.close();
+      });
+
+      test('a failed pick makes the old preview usable again', () async {
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        final choosing = cubit.onChoosePhotoTapped();
+        picked.completeError(Exception('Invalid image data'));
+        await choosing;
+        await discover(tag);
+        verifySent(tag, _encode(_preview));
+        await cubit.close();
+      });
+
+      test('still sends the test pattern', () async {
+        final cubit = build()..emit(const UploadState(size: _size, preview: _preview, sendTestPattern: true));
+        await cubit.onScreenOpened();
+        unawaited(cubit.onChoosePhotoTapped());
+        await discover(tag);
+        verifySent(tag, _encode(testStripes(_size)));
+        await cubit.close();
+      });
+    });
+
     const bigger = ScreenSize(3, 2);
 
     blocTest<UploadCubit, UploadState>(
