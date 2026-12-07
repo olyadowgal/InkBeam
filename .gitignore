@@ -5,3 +5,6 @@ build/
 local.properties
 .idea/
 .superpowers/
+.dart_tool/
+.flutter-plugins*
+*.iml
