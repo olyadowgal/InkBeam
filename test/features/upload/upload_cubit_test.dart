@@ -198,6 +198,49 @@ void main() {
       ],
     );
 
+    group('on resume (each availability event)', () {
+      test('shows a photo recovered only then', () async {
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        when(() => photos.recoverLost()).thenAnswer((_) async => lost);
+        events.add(const AvailabilityChanged(NfcAvailability.on));
+        await pumpEventQueue();
+        expect(cubit.state.photo, lost);
+        expect(cubit.state.preview, isNull);
+        verify(() => photos.recoverLost()).called(2);
+        await cubit.close();
+      });
+
+      test('keeps the photo and preview when nothing was recovered', () async {
+        final mine = _MockImage();
+        final cubit = build()..emit(UploadState(size: _size, photo: mine, preview: _preview));
+        await cubit.onScreenOpened();
+        events.add(const AvailabilityChanged(NfcAvailability.on));
+        await pumpEventQueue();
+        expect(cubit.state, UploadState(size: _size, photo: mine, preview: _preview));
+        verify(() => photos.recoverLost()).called(2);
+        await cubit.close();
+      });
+
+      test('does not disturb a pick in progress', () async {
+        final picked = Completer<ui.Image?>();
+        final mine = _MockImage();
+        when(() => photos.pick()).thenAnswer((_) => picked.future);
+        final cubit = build();
+        await cubit.onScreenOpened();
+        clearInteractions(photos);
+        final choosing = cubit.onChoosePhotoTapped();
+        when(() => photos.recoverLost()).thenAnswer((_) async => lost);
+        events.add(const AvailabilityChanged(NfcAvailability.on));
+        await pumpEventQueue();
+        picked.complete(mine);
+        await choosing;
+        expect(cubit.state.photo, mine);
+        verifyNever(() => photos.recoverLost());
+        await cubit.close();
+      });
+    });
+
     blocTest<UploadCubit, UploadState>(
       'listens for tags',
       build: build,

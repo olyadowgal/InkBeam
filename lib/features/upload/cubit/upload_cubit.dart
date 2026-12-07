@@ -112,13 +112,21 @@ class UploadCubit extends Cubit<UploadState> {
     }
   }
 
-  Future<void> _recoverPhoto() => _loadPhoto(_photos.recoverLost);
+  /// Also run on every resume, because the plugin may save the photo only after the screen opened. Skipped while
+  /// the picker is open, and changes nothing unless a photo is actually recovered.
+  Future<void> _recoverPhoto() async {
+    if (_picking) return;
+    await _loadPhoto(_photos.recoverLost, startsChoosing: false);
+  }
 
-  Future<void> _loadPhoto(Future<ui.Image?> Function() load) async {
-    final choosing = ++_choosing;
+  /// [startsChoosing] makes a photo still on its way from an earlier load stale at once; otherwise only an
+  /// arriving photo does.
+  Future<void> _loadPhoto(Future<ui.Image?> Function() load, {bool startsChoosing = true}) async {
+    final choosing = startsChoosing ? ++_choosing : _choosing;
     try {
       final photo = await load();
       if (photo == null || choosing != _choosing) return;
+      _choosing++;
       _framing++;
       _update((s) => s.copyWith(photo: () => photo, preview: () => null));
     } on NoPhotoPickerException {
@@ -134,6 +142,8 @@ class UploadCubit extends Cubit<UploadState> {
       case AvailabilityChanged(:final value):
         _availabilitySeen = true;
         _showAvailability(value);
+        // The platform sends one on every resume, including the return from the photo picker.
+        unawaited(_recoverPhoto());
       case TagDiscovered() || NotIsoDepDiscovered():
         if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
         _waiting = event;
