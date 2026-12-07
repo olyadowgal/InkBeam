@@ -1,0 +1,79 @@
+part of 'upload_cubit.dart';
+
+enum UploadStatus {
+  noNfc,
+  nfcOff,
+  ready,
+  reading,
+  sending,
+  refreshing,
+  done,
+  noAnswer,
+  notSupported,
+  unsupportedVariant,
+  refreshFailed,
+  unexpectedSize,
+  needPhoto,
+  sizeChanged,
+}
+
+final class UploadState extends Equatable with WithSideEffects<UploadState, UploadSideEffect> {
+  final UploadStatus status;
+
+  /// The screen size the crop and preview are made for: the last valid size a device reported.
+  final ScreenSize size;
+
+  /// Share of the image sent, 0 to 1.
+  final double progress;
+
+  final ui.Image? photo;
+
+  /// The dithered frame for [size] that the next tap sends; null until framing settles.
+  final List<InkColor>? preview;
+
+  /// The size the device reported when the status is [UploadStatus.unexpectedSize].
+  final ScreenSize? rejectedSize;
+
+  final bool sendTestPattern;
+
+  @override
+  final List<UploadSideEffect> sideEffects;
+
+  const UploadState({
+    required this.size,
+    this.status = UploadStatus.ready,
+    this.progress = 0,
+    this.photo,
+    this.preview,
+    this.rejectedSize,
+    this.sendTestPattern = false,
+    this.sideEffects = const [],
+  });
+
+  @override
+  List<Object?> get props => [status, size, progress, photo, preview, rejectedSize, sendTestPattern, sideEffects];
+
+  /// Nullable fields take a function, so they can be set back to null.
+  UploadState copyWith({
+    UploadStatus? status,
+    ScreenSize? size,
+    double? progress,
+    ui.Image? Function()? photo,
+    List<InkColor>? Function()? preview,
+    ScreenSize? Function()? rejectedSize,
+    bool? sendTestPattern,
+    List<UploadSideEffect>? sideEffects,
+  }) => UploadState(
+    status: status ?? this.status,
+    size: size ?? this.size,
+    progress: progress ?? this.progress,
+    photo: photo == null ? this.photo : photo(),
+    preview: preview == null ? this.preview : preview(),
+    rejectedSize: rejectedSize == null ? this.rejectedSize : rejectedSize(),
+    sendTestPattern: sendTestPattern ?? this.sendTestPattern,
+    sideEffects: sideEffects ?? this.sideEffects,
+  );
+
+  @override
+  UploadState withSideEffects(List<UploadSideEffect> sideEffects) => copyWith(sideEffects: sideEffects);
+}

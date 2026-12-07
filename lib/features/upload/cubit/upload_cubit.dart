@@ -1,0 +1,261 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:inkbeam/arch/side_effect.dart';
+import 'package:inkbeam/data/nfc/nfc_service.dart';
+import 'package:inkbeam/data/photo_repository.dart';
+import 'package:inkbeam/data/settings_repository.dart';
+import 'package:inkbeam/domain/devices/eink_driver.dart';
+import 'package:inkbeam/domain/devices/exceptions.dart';
+import 'package:inkbeam/domain/imaging/dither.dart';
+import 'package:inkbeam/domain/imaging/test_pattern.dart';
+import 'package:inkbeam/domain/models/ink_color.dart';
+import 'package:inkbeam/domain/models/screen_size.dart';
+
+part 'upload_side_effect.dart';
+part 'upload_state.dart';
+
+/// Chooses and frames the photo, and sends it to each device tapped against the phone.
+class UploadCubit extends Cubit<UploadState> {
+  static const _maxSide = 800;
+  static const _resendPause = Duration(seconds: 8);
+
+  final NfcService _nfc;
+  final EinkDriver _driver;
+  final PhotoRepository _photos;
+  final SettingsRepository _settings;
+  final DateTime Function() _now;
+
+  StreamSubscription<NfcEvent>? _events;
+
+  /// The newest discovery waiting for the running attempt to end. Android reports a held tag only once, so it
+  /// must not be dropped.
+  NfcEvent? _waiting;
+  bool _busy = false;
+  bool _availabilitySeen = false;
+  DateTime? _doneAt;
+
+  /// Bumped whenever a preview being dithered or a photo being loaded goes stale.
+  int _framing = 0;
+  int _choosing = 0;
+
+  UploadCubit({
+    required NfcService nfc,
+    required EinkDriver driver,
+    required PhotoRepository photos,
+    required SettingsRepository settings,
+    DateTime Function()? now,
+  }) : _nfc = nfc,
+       _driver = driver,
+       _photos = photos,
+       _settings = settings,
+       _now = now ?? DateTime.now,
+       super(UploadState(size: settings.screenSize()));
+
+  /// Starts listening for tags. Also reads the current NFC state, because the platform drops events sent before
+  /// anyone listens, and shows a photo chosen while Android had destroyed the app.
+  Future<void> onScreenOpened() async {
+    _events ??= _nfc.events.listen(_onNfcEvent, onError: (Object e) => debugPrint('NFC events failed: $e'));
+    await Future.wait([_readAvailability(), _recoverPhoto()]);
+  }
+
+  Future<void> onChoosePhotoTapped() => _loadPhoto(_photos.pick);
+
+  void onFramingStarted() {
+    _framing++;
+    _update((s) => s.copyWith(preview: () => null));
+  }
+
+  /// [argb] is the framed photo at screen resolution, row-major; it is dithered off the UI thread.
+  Future<void> onFramed(Uint32List argb) async {
+    final size = state.size;
+    if (argb.length != size.width * size.height) return;
+    final framing = ++_framing;
+    final preview = await compute(_dither, (argb, size));
+    if (framing == _framing) _update((s) => s.copyWith(preview: () => preview));
+  }
+
+  void onTestPatternToggled(bool on) => _update((s) => s.copyWith(sendTestPattern: on));
+
+  @override
+  Future<void> close() async {
+    await _events?.cancel();
+    if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
+    _waiting = null;
+    return super.close();
+  }
+
+  Future<void> _readAvailability() async {
+    try {
+      final availability = await _nfc.availability();
+      // An event that arrived meanwhile is newer.
+      if (!_availabilitySeen) _showAvailability(availability);
+    } on Exception catch (e) {
+      debugPrint('Could not read the NFC state: $e');
+    }
+  }
+
+  Future<void> _recoverPhoto() => _loadPhoto(_photos.recoverLost);
+
+  Future<void> _loadPhoto(Future<ui.Image?> Function() load) async {
+    final choosing = ++_choosing;
+    try {
+      final photo = await load();
+      if (photo == null || choosing != _choosing) return;
+      _framing++;
+      _update((s) => s.copyWith(photo: () => photo, preview: () => null));
+    } on NoPhotoPickerException {
+      _update((s) => s + const ShowNoPhotoPicker());
+    } on Exception catch (e) {
+      debugPrint('Could not open the photo: $e');
+      _update((s) => s + const ShowPhotoError());
+    }
+  }
+
+  void _onNfcEvent(NfcEvent event) {
+    switch (event) {
+      case AvailabilityChanged(:final value):
+        _availabilitySeen = true;
+        _showAvailability(value);
+      case TagDiscovered() || NotIsoDepDiscovered():
+        if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
+        _waiting = event;
+        if (!_busy) unawaited(_handleDiscoveries());
+    }
+  }
+
+  /// While an attempt runs its status stays on screen; NFC being switched off makes the attempt fail anyway.
+  void _showAvailability(NfcAvailability availability) {
+    if (_busy) return;
+    final status = switch (availability) {
+      NfcAvailability.unsupported => UploadStatus.noNfc,
+      NfcAvailability.off => UploadStatus.nfcOff,
+      NfcAvailability.on => UploadStatus.ready,
+    };
+    _update((s) => s.copyWith(status: status));
+  }
+
+  /// Handles one discovery at a time, as Android's reader callback does.
+  Future<void> _handleDiscoveries() async {
+    _busy = true;
+    try {
+      for (var discovery = _waiting; discovery != null && !isClosed; discovery = _waiting) {
+        _waiting = null;
+        await _handleDiscovery(discovery);
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _handleDiscovery(NfcEvent discovery) async {
+    // A device still lying on the phone can be rediscovered; do not send it all again.
+    final doneAt = _doneAt;
+    final resting = doneAt != null && _now().difference(doneAt) < _resendPause;
+    switch (discovery) {
+      case TagDiscovered(:final tag) when resting:
+        await _closeTag(tag);
+      case TagDiscovered(:final tag):
+        await _upload(tag);
+      case NotIsoDepDiscovered() when !resting:
+        _update((s) => s.copyWith(status: UploadStatus.notSupported));
+      case _:
+    }
+  }
+
+  Future<void> _upload(NfcTag tag) async {
+    // Shown on every tap, so a repeated failure does not look like a frozen screen.
+    _update((s) => s.copyWith(status: UploadStatus.reading, progress: 0, rejectedSize: () => null));
+    try {
+      final device = (await _driver.probe(tag)).size;
+      if (!_fits(device)) {
+        _update((s) => s.copyWith(status: UploadStatus.unexpectedSize, rejectedSize: () => device));
+        return;
+      }
+      final preview = state.preview;
+      final changed = device != state.size;
+      if (changed) {
+        _framing++;
+        unawaited(_saveScreenSize(device));
+        _update((s) => s.copyWith(size: device, preview: () => null));
+      }
+
+      final Uint8List bytes;
+      if (state.sendTestPattern) {
+        bytes = _driver.encode(testStripes(device), device);
+      } else if (preview == null) {
+        _update((s) => s.copyWith(status: UploadStatus.needPhoto));
+        return;
+      } else if (changed) {
+        _update((s) => s.copyWith(status: UploadStatus.sizeChanged));
+        return;
+      } else {
+        // Encoded now, so a photo or crop changed during the send cannot change what is sent.
+        bytes = _driver.encode(preview, device);
+      }
+
+      await _setKeepScreenOn(true);
+      _update((s) => s.copyWith(status: UploadStatus.sending, progress: 0));
+      await _driver.send(
+        tag,
+        bytes,
+        onProgress: (progress) => _update((s) => s.copyWith(progress: progress)),
+        // The screen is powered by the phone, so it still needs holding.
+        onRefreshing: () => _update((s) => s.copyWith(status: UploadStatus.refreshing)),
+      );
+      _doneAt = _now();
+      _update((s) => s.copyWith(status: UploadStatus.done));
+    } on UnsupportedTagException catch (e) {
+      _update((s) => s.copyWith(status: e.otherVariant ? UploadStatus.unsupportedVariant : UploadStatus.notSupported));
+    } on RefreshFailedException {
+      _update((s) => s.copyWith(status: UploadStatus.refreshFailed));
+    } on TagLostException {
+      _update((s) => s.copyWith(status: UploadStatus.noAnswer));
+    } on Exception catch (e) {
+      // ProtocolException, and platform failures the bridge did not map to a lost tag.
+      debugPrint('Transfer failed: $e');
+      _update((s) => s.copyWith(status: UploadStatus.noAnswer));
+    } finally {
+      await _closeTag(tag);
+      await _setKeepScreenOn(false);
+    }
+  }
+
+  bool _fits(ScreenSize size) =>
+      size.width >= 1 && size.width <= _maxSide && size.height >= 1 && size.height <= _maxSide;
+
+  Future<void> _saveScreenSize(ScreenSize size) async {
+    try {
+      await _settings.saveScreenSize(size);
+    } on Exception catch (e) {
+      debugPrint('Could not save the screen size: $e');
+    }
+  }
+
+  Future<void> _closeTag(NfcTag tag) async {
+    try {
+      await tag.close();
+    } on Exception catch (e) {
+      debugPrint('Could not close the tag: $e');
+    }
+  }
+
+  Future<void> _setKeepScreenOn(bool on) async {
+    try {
+      await _nfc.setKeepScreenOn(on);
+    } on Exception catch (e) {
+      debugPrint('Could not set keep-screen-on: $e');
+    }
+  }
+
+  /// Work started before [close] may finish after it; its results are dropped.
+  void _update(UploadState Function(UploadState state) change) {
+    if (!isClosed) emit(change(state));
+  }
+}
+
+List<InkColor> _dither((Uint32List, ScreenSize) frame) => floydSteinberg(frame.$1, frame.$2);

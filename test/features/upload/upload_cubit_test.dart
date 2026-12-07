@@ -1,0 +1,819 @@
+// mocktail needs closures in when() and verify(), even where a tear-off would do.
+// ignore_for_file: unnecessary_lambdas
+
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:bloc_test/bloc_test.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkbeam/data/nfc/nfc_service.dart';
+import 'package:inkbeam/data/photo_repository.dart';
+import 'package:inkbeam/data/settings_repository.dart';
+import 'package:inkbeam/domain/devices/eink_driver.dart';
+import 'package:inkbeam/domain/devices/exceptions.dart';
+import 'package:inkbeam/domain/devices/tag_connection.dart';
+import 'package:inkbeam/domain/imaging/dither.dart';
+import 'package:inkbeam/domain/imaging/test_pattern.dart';
+import 'package:inkbeam/domain/models/device_info.dart';
+import 'package:inkbeam/domain/models/ink_color.dart';
+import 'package:inkbeam/domain/models/screen_size.dart';
+import 'package:inkbeam/features/upload/cubit/upload_cubit.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MockNfc extends Mock implements NfcService {}
+
+class _MockDriver extends Mock implements EinkDriver {}
+
+class _MockPhotos extends Mock implements PhotoRepository {}
+
+class _MockSettings extends Mock implements SettingsRepository {}
+
+class _MockTag extends Mock implements NfcTag {}
+
+class _MockImage extends Mock implements ui.Image {}
+
+class _FakeTagConnection extends Fake implements TagConnection {}
+
+const _size = ScreenSize(2, 2);
+const _preview = [InkColor.black, InkColor.white, InkColor.yellow, InkColor.red];
+final _start = DateTime(2026, 12, 7, 12);
+
+DeviceInfo _info(ScreenSize size) => DeviceInfo(size, 'V1-600', Uint8List(4), Uint8List(25));
+
+/// A stand-in for the driver's packing: one byte per pixel, its colour code.
+Uint8List _encode(List<InkColor> pixels) => Uint8List.fromList([for (final pixel in pixels) pixel.code]);
+
+TypeMatcher<UploadState> _status(UploadStatus status) => isA<UploadState>().having((s) => s.status, 'status', status);
+
+Matcher _sending(double progress) => _status(UploadStatus.sending).having((s) => s.progress, 'progress', progress);
+
+void main() {
+  late _MockNfc nfc;
+  late StreamController<NfcEvent> events;
+  late _MockDriver driver;
+  late _MockPhotos photos;
+  late _MockSettings settings;
+  late _MockTag tag;
+  late DateTime clock;
+
+  setUpAll(() {
+    registerFallbackValue(_size);
+    registerFallbackValue(Uint8List(0));
+    registerFallbackValue(<InkColor>[]);
+    registerFallbackValue(_FakeTagConnection());
+  });
+
+  setUp(() {
+    nfc = _MockNfc();
+    events = StreamController<NfcEvent>();
+    when(() => nfc.events).thenAnswer((_) => events.stream);
+    when(() => nfc.availability()).thenAnswer((_) async => NfcAvailability.on);
+    when(() => nfc.setKeepScreenOn(any())).thenAnswer((_) async {});
+  });
+
+  setUp(() {
+    driver = _MockDriver();
+    when(() => driver.probe(any())).thenAnswer((_) async => _info(_size));
+    when(() => driver.encode(any(), any())).thenAnswer((i) => _encode(i.positionalArguments.first as List<InkColor>));
+    when(
+      () => driver.send(
+        any(),
+        any(),
+        onProgress: any(named: 'onProgress'),
+        onRefreshing: any(named: 'onRefreshing'),
+      ),
+    ).thenAnswer((i) async {
+      (i.namedArguments[#onProgress] as void Function(double))(0.5);
+      (i.namedArguments[#onRefreshing] as void Function())();
+    });
+  });
+
+  setUp(() {
+    photos = _MockPhotos();
+    when(() => photos.recoverLost()).thenAnswer((_) async => null);
+  });
+
+  setUp(() {
+    settings = _MockSettings();
+    when(() => settings.screenSize()).thenReturn(_size);
+    when(() => settings.saveScreenSize(any())).thenAnswer((_) async {});
+  });
+
+  setUp(() {
+    tag = _MockTag();
+    when(() => tag.close()).thenAnswer((_) async {});
+  });
+
+  setUp(() => clock = _start);
+
+  // Not awaited: closing a stream nobody listened to never completes.
+  tearDown(() => unawaited(events.close()));
+
+  UploadCubit build() => UploadCubit(nfc: nfc, driver: driver, photos: photos, settings: settings, now: () => clock);
+
+  const ready = UploadState(size: _size, preview: _preview);
+
+  Future<void> discover(NfcTag tag) async {
+    events.add(TagDiscovered(tag));
+    await pumpEventQueue();
+  }
+
+  void verifySent(NfcTag tag, Uint8List bytes) => verify(
+    () => driver.send(
+      tag,
+      bytes,
+      onProgress: any(named: 'onProgress'),
+      onRefreshing: any(named: 'onRefreshing'),
+    ),
+  ).called(1);
+
+  void verifyNothingSent() => verifyNever(
+    () => driver.send(
+      any(),
+      any(),
+      onProgress: any(named: 'onProgress'),
+      onRefreshing: any(named: 'onRefreshing'),
+    ),
+  );
+
+  group('`UploadCubit`', () {
+    test('starts with the saved screen size', () {
+      final cubit = build();
+      expect(cubit.state.size, _size);
+      expect(cubit.state.preview, isNull);
+      expect(cubit.state.photo, isNull);
+      cubit.close();
+    });
+  });
+
+  group('`onScreenOpened`', () {
+    for (final (availability, status) in [
+      (NfcAvailability.unsupported, UploadStatus.noNfc),
+      (NfcAvailability.off, UploadStatus.nfcOff),
+    ]) {
+      blocTest<UploadCubit, UploadState>(
+        'reads the current availability: $availability shows $status',
+        setUp: () => when(() => nfc.availability()).thenAnswer((_) async => availability),
+        build: build,
+        act: (cubit) => cubit.onScreenOpened(),
+        expect: () => [_status(status)],
+      );
+    }
+
+    blocTest<UploadCubit, UploadState>(
+      'keeps an availability event that arrived before the current availability was read',
+      setUp: () {
+        final reply = Completer<NfcAvailability>();
+        when(() => nfc.availability()).thenAnswer((_) => reply.future);
+        addTearDown(() => reply.isCompleted ? null : reply.complete(NfcAvailability.on));
+      },
+      build: build,
+      act: (cubit) async {
+        unawaited(cubit.onScreenOpened());
+        events.add(const AvailabilityChanged(NfcAvailability.off));
+        await pumpEventQueue();
+      },
+      expect: () => [_status(UploadStatus.nfcOff)],
+    );
+
+    final lost = _MockImage();
+    blocTest<UploadCubit, UploadState>(
+      'shows the photo recovered after the activity was destroyed',
+      setUp: () => when(() => photos.recoverLost()).thenAnswer((_) async => lost),
+      build: build,
+      seed: () => const UploadState(size: _size),
+      act: (cubit) => cubit.onScreenOpened(),
+      expect: () => [isA<UploadState>().having((s) => s.photo, 'photo', lost)],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'turns a failed recovery into `ShowPhotoError`',
+      setUp: () => when(() => photos.recoverLost()).thenThrow(PlatformException(code: 'no_valid_image_uri')),
+      build: build,
+      act: (cubit) => cubit.onScreenOpened(),
+      expect: () => [
+        const UploadState(size: _size, sideEffects: [ShowPhotoError()]),
+      ],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'listens for tags',
+      build: build,
+      seed: () => ready,
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      verify: (_) => verify(() => driver.probe(tag)).called(1),
+    );
+  });
+
+  group('`onChoosePhotoTapped`', () {
+    final picked = _MockImage();
+
+    blocTest<UploadCubit, UploadState>(
+      'shows the picked photo and drops the old preview',
+      setUp: () => when(() => photos.pick()).thenAnswer((_) async => picked),
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onChoosePhotoTapped(),
+      expect: () => [UploadState(size: _size, photo: picked)],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'changes nothing when the picker is cancelled',
+      setUp: () => when(() => photos.pick()).thenAnswer((_) async => null),
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onChoosePhotoTapped(),
+      expect: () => <UploadState>[],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'turns a missing picker into `ShowNoPhotoPicker`',
+      setUp: () => when(() => photos.pick()).thenThrow(const NoPhotoPickerException()),
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onChoosePhotoTapped(),
+      expect: () => [
+        const UploadState(size: _size, preview: _preview, sideEffects: [ShowNoPhotoPicker()]),
+      ],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'turns a platform failure into `ShowPhotoError`',
+      setUp: () => when(() => photos.pick()).thenThrow(PlatformException(code: 'already_active')),
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onChoosePhotoTapped(),
+      expect: () => [
+        const UploadState(size: _size, preview: _preview, sideEffects: [ShowPhotoError()]),
+      ],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'turns an unreadable photo into `ShowPhotoError`',
+      setUp: () => when(() => photos.pick()).thenThrow(Exception('Invalid image data')),
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onChoosePhotoTapped(),
+      expect: () => [
+        const UploadState(size: _size, preview: _preview, sideEffects: [ShowPhotoError()]),
+      ],
+    );
+
+    test('a recovered photo arriving after a newer pick does not replace it', () async {
+      final recovered = Completer<ui.Image?>();
+      when(() => photos.recoverLost()).thenAnswer((_) => recovered.future);
+      when(() => photos.pick()).thenAnswer((_) async => picked);
+      final cubit = build();
+      unawaited(cubit.onScreenOpened());
+      await cubit.onChoosePhotoTapped();
+      recovered.complete(_MockImage());
+      await pumpEventQueue();
+      expect(cubit.state.photo, picked);
+      await cubit.close();
+    });
+  });
+
+  group('`onFramingStarted`', () {
+    blocTest<UploadCubit, UploadState>(
+      'clears the preview',
+      build: build,
+      seed: () => ready,
+      act: (cubit) => cubit.onFramingStarted(),
+      expect: () => [const UploadState(size: _size)],
+    );
+
+    test('drops a preview still being dithered', () async {
+      final cubit = build();
+      final framed = cubit.onFramed(Uint32List.fromList([0xFFFFFFFF, 0xFF000000, 0xFFFF0000, 0xFFFFFF00]));
+      cubit.onFramingStarted();
+      await framed;
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+  });
+
+  group('`onFramed`', () {
+    final argb = Uint32List.fromList([0xFFFFFFFF, 0xFF101010, 0xFFFFFF00, 0xFFEE1010]);
+
+    test('dithers the frame into the preview', () async {
+      final cubit = build();
+      await cubit.onFramed(argb);
+      expect(cubit.state.preview, floydSteinberg(argb, _size));
+      await cubit.close();
+    });
+
+    test('ignores a frame made for another size', () async {
+      final cubit = build();
+      await cubit.onFramed(Uint32List(9));
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    test('only the latest frame becomes the preview', () async {
+      final cubit = build();
+      final first = cubit.onFramed(Uint32List.fromList([0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000]));
+      final second = cubit.onFramed(argb);
+      await Future.wait([second, first]);
+      expect(cubit.state.preview, floydSteinberg(argb, _size));
+      await cubit.close();
+    });
+  });
+
+  group('`onTestPatternToggled`', () {
+    blocTest<UploadCubit, UploadState>(
+      'stores the choice',
+      build: build,
+      act: (cubit) => cubit.onTestPatternToggled(true),
+      expect: () => [const UploadState(size: _size, sendTestPattern: true)],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'sends the test pattern without a photo',
+      build: build,
+      seed: () => const UploadState(size: _size, sendTestPattern: true),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      verify: (_) => verifySent(tag, _encode(testStripes(_size))),
+    );
+  });
+
+  group('tag discovered', () {
+    blocTest<UploadCubit, UploadState>(
+      'success: reads, sends, refreshes, done; sends the encoded preview',
+      build: build,
+      seed: () => ready,
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [
+        _status(UploadStatus.reading).having((s) => s.progress, 'progress', 0),
+        _sending(0),
+        _sending(0.5),
+        _status(UploadStatus.refreshing),
+        _status(UploadStatus.done),
+      ],
+      verify: (_) {
+        verify(() => driver.encode(_preview, _size)).called(1);
+        verifySent(tag, _encode(_preview));
+        verifyInOrder([
+          () => nfc.setKeepScreenOn(true),
+          () => tag.close(),
+          () => nfc.setKeepScreenOn(false),
+        ]);
+      },
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'resets the progress when a new attempt starts',
+      build: build,
+      seed: () => const UploadState(size: _size, preview: _preview, progress: 0.7, status: UploadStatus.noAnswer),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        events.add(TagDiscovered(tag));
+      },
+      skip: 1,
+      expect: () => [
+        _status(UploadStatus.reading).having((s) => s.progress, 'progress', 0),
+        _sending(0),
+        _sending(0.5),
+        _status(UploadStatus.refreshing),
+        _status(UploadStatus.done),
+      ],
+    );
+
+    test('a discovery within 8 s of `done` makes no driver calls; one after 8 s does', () async {
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.done);
+      clearInteractions(driver);
+
+      final again = _MockTag();
+      when(() => again.close()).thenAnswer((_) async {});
+      clock = _start.add(const Duration(milliseconds: 7999));
+      await discover(again);
+      verifyZeroInteractions(driver);
+      verify(() => again.close()).called(1);
+      expect(cubit.state.status, UploadStatus.done);
+
+      clock = _start.add(const Duration(seconds: 8));
+      await discover(again);
+      verify(() => driver.probe(again)).called(1);
+      await cubit.close();
+    });
+
+    blocTest<UploadCubit, UploadState>(
+      'no photo: `needPhoto`, nothing sent',
+      build: build,
+      seed: () => const UploadState(size: _size),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [_status(UploadStatus.reading), _status(UploadStatus.needPhoto)],
+      verify: (_) => verifyNothingSent(),
+    );
+
+    const bigger = ScreenSize(3, 2);
+
+    blocTest<UploadCubit, UploadState>(
+      'device size differs: saves and shows the new size, clears the preview, `sizeChanged`',
+      setUp: () => when(() => driver.probe(any())).thenAnswer((_) async => _info(bigger)),
+      build: build,
+      seed: () => ready,
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [
+        _status(UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.sizeChanged),
+      ],
+      verify: (_) {
+        verify(() => settings.saveScreenSize(bigger)).called(1);
+        verifyNothingSent();
+      },
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'device size differs and there is no photo: saves the size, `needPhoto`',
+      setUp: () => when(() => driver.probe(any())).thenAnswer((_) async => _info(bigger)),
+      build: build,
+      seed: () => const UploadState(size: _size),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [
+        _status(UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.needPhoto),
+      ],
+      verify: (_) {
+        verify(() => settings.saveScreenSize(bigger)).called(1);
+        verifyNothingSent();
+      },
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'device size differs with the test pattern on: sends the pattern at the new size',
+      setUp: () => when(() => driver.probe(any())).thenAnswer((_) async => _info(bigger)),
+      build: build,
+      seed: () => const UploadState(size: _size, preview: _preview, sendTestPattern: true),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      verify: (cubit) {
+        verifySent(tag, _encode(testStripes(bigger)));
+        expect(cubit.state.status, UploadStatus.done);
+      },
+    );
+
+    for (final size in const [
+      ScreenSize(801, 400),
+      ScreenSize(400, 801),
+      ScreenSize(0, 400),
+      ScreenSize(400, 0),
+    ]) {
+      blocTest<UploadCubit, UploadState>(
+        'side over 800 or under 1 (${size.width} x ${size.height}): `unexpectedSize`, size kept',
+        setUp: () => when(() => driver.probe(any())).thenAnswer((_) async => _info(size)),
+        build: build,
+        seed: () => ready,
+        act: (cubit) async {
+          await cubit.onScreenOpened();
+          await discover(tag);
+        },
+        expect: () => [
+          _status(UploadStatus.reading),
+          UploadState(size: _size, preview: _preview, status: UploadStatus.unexpectedSize, rejectedSize: size),
+        ],
+        verify: (_) {
+          verifyNever(() => settings.saveScreenSize(any()));
+          verifyNothingSent();
+        },
+      );
+    }
+
+    for (final (error, fromProbe, status) in [
+      (const TagLostException(), false, UploadStatus.noAnswer),
+      (const ProtocolException('The display rejected the transfer'), false, UploadStatus.noAnswer),
+      (PlatformException(code: 'unexpected'), false, UploadStatus.noAnswer),
+      (const TagLostException(), true, UploadStatus.noAnswer),
+      (const UnsupportedTagException(false), true, UploadStatus.notSupported),
+      (const UnsupportedTagException(true), true, UploadStatus.unsupportedVariant),
+      (const RefreshFailedException(), false, UploadStatus.refreshFailed),
+    ]) {
+      blocTest<UploadCubit, UploadState>(
+        '${error.runtimeType} from ${fromProbe ? '`probe`' : '`send`'}: $status',
+        setUp: () {
+          if (fromProbe) {
+            when(() => driver.probe(any())).thenThrow(error);
+          } else {
+            when(
+              () => driver.send(
+                any(),
+                any(),
+                onProgress: any(named: 'onProgress'),
+                onRefreshing: any(named: 'onRefreshing'),
+              ),
+            ).thenThrow(error);
+          }
+        },
+        build: build,
+        seed: () => ready,
+        act: (cubit) async {
+          await cubit.onScreenOpened();
+          await discover(tag);
+        },
+        verify: (cubit) => expect(cubit.state.status, status),
+      );
+    }
+
+    test('a non-IsoDep tag shows `notSupported`', () async {
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      events.add(const NotIsoDepDiscovered());
+      await pumpEventQueue();
+      expect(cubit.state.status, UploadStatus.notSupported);
+      verifyZeroInteractions(driver);
+      await cubit.close();
+    });
+
+    group('every outcome closes the tag and turns keep-screen-on off', () {
+      final outcomes = <String, void Function()>{
+        'done': () {},
+        'needPhoto': () => when(() => driver.probe(any())).thenAnswer((_) async => _info(_size)),
+        'sizeChanged': () => when(() => driver.probe(any())).thenAnswer((_) async => _info(const ScreenSize(3, 2))),
+        'unexpectedSize': () =>
+            when(() => driver.probe(any())).thenAnswer((_) async => _info(const ScreenSize(900, 400))),
+        'notSupported': () => when(() => driver.probe(any())).thenThrow(const UnsupportedTagException(false)),
+        'noAnswer': () => when(() => driver.probe(any())).thenThrow(const TagLostException()),
+        'refreshFailed': () => when(
+          () => driver.send(
+            any(),
+            any(),
+            onProgress: any(named: 'onProgress'),
+            onRefreshing: any(named: 'onRefreshing'),
+          ),
+        ).thenThrow(const RefreshFailedException()),
+      };
+      for (final MapEntry(key: name, value: arrange) in outcomes.entries) {
+        test(name, () async {
+          arrange();
+          final cubit = build()..emit(name == 'needPhoto' ? const UploadState(size: _size) : ready);
+          await cubit.onScreenOpened();
+          await discover(tag);
+          expect(cubit.state.status.name, name);
+          verify(() => tag.close()).called(1);
+          verify(() => nfc.setKeepScreenOn(false)).called(1);
+          await cubit.close();
+        });
+      }
+    });
+
+    group('second discovery while the first send is pending', () {
+      late _MockTag second;
+
+      setUp(() {
+        second = _MockTag();
+        when(() => second.close()).thenAnswer((_) async {});
+      });
+
+      test('first then fails: the second is processed', () async {
+        final firstProbe = Completer<DeviceInfo>();
+        when(() => driver.probe(tag)).thenAnswer((_) => firstProbe.future);
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await discover(tag);
+        await discover(second);
+        verifyNever(() => driver.probe(second));
+
+        firstProbe.completeError(const TagLostException());
+        await pumpEventQueue();
+        verify(() => driver.probe(second)).called(1);
+        verifySent(second, _encode(_preview));
+        expect(cubit.state.status, UploadStatus.done);
+        verify(() => tag.close()).called(1);
+        verify(() => second.close()).called(1);
+        await cubit.close();
+      });
+
+      test('first succeeds: the second is closed and ignored', () async {
+        final firstSend = Completer<void>();
+        when(
+          () => driver.send(
+            tag,
+            any(),
+            onProgress: any(named: 'onProgress'),
+            onRefreshing: any(named: 'onRefreshing'),
+          ),
+        ).thenAnswer((_) => firstSend.future);
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await discover(tag);
+        await discover(second);
+
+        firstSend.complete();
+        await pumpEventQueue();
+        expect(cubit.state.status, UploadStatus.done);
+        verifyNever(() => driver.probe(second));
+        verify(() => second.close()).called(1);
+        await cubit.close();
+      });
+
+      test('a third discovery replaces the waiting second one', () async {
+        final third = _MockTag();
+        when(() => third.close()).thenAnswer((_) async {});
+        final firstProbe = Completer<DeviceInfo>();
+        when(() => driver.probe(tag)).thenAnswer((_) => firstProbe.future);
+        final cubit = build()..emit(ready);
+        await cubit.onScreenOpened();
+        await discover(tag);
+        await discover(second);
+        await discover(third);
+        verify(() => second.close()).called(1);
+
+        firstProbe.completeError(const TagLostException());
+        await pumpEventQueue();
+        verifyNever(() => driver.probe(second));
+        verify(() => driver.probe(third)).called(1);
+        expect(cubit.state.status, UploadStatus.done);
+        await cubit.close();
+      });
+    });
+
+    test('`onFramed` during a send does not change the bytes being sent', () async {
+      final send = Completer<void>();
+      when(
+        () => driver.send(
+          any(),
+          any(),
+          onProgress: any(named: 'onProgress'),
+          onRefreshing: any(named: 'onRefreshing'),
+        ),
+      ).thenAnswer((_) => send.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.sending);
+
+      final white = Uint32List.fromList([0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]);
+      await cubit.onFramed(white);
+      expect(cubit.state.preview, List.filled(4, InkColor.white));
+      expect(cubit.state.status, UploadStatus.sending);
+
+      send.complete();
+      await pumpEventQueue();
+      verifySent(tag, _encode(_preview));
+      expect(cubit.state.status, UploadStatus.done);
+      await cubit.close();
+    });
+
+    blocTest<UploadCubit, UploadState>(
+      'tag lost after `sending` (app paused, native closed the tag): `noAnswer`',
+      setUp: () =>
+          when(
+            () => driver.send(
+              any(),
+              any(),
+              onProgress: any(named: 'onProgress'),
+              onRefreshing: any(named: 'onRefreshing'),
+            ),
+          ).thenAnswer((i) async {
+            (i.namedArguments[#onProgress] as void Function(double))(0.5);
+            throw const TagLostException();
+          }),
+      build: build,
+      seed: () => ready,
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [
+        _status(UploadStatus.reading),
+        _sending(0),
+        _sending(0.5),
+        _status(UploadStatus.noAnswer),
+      ],
+      verify: (_) {
+        verify(() => tag.close()).called(1);
+        verify(() => nfc.setKeepScreenOn(false)).called(1);
+      },
+    );
+  });
+
+  group('availability changed', () {
+    for (final (availability, status) in [
+      (NfcAvailability.off, UploadStatus.nfcOff),
+      (NfcAvailability.unsupported, UploadStatus.noNfc),
+      (NfcAvailability.on, UploadStatus.ready),
+    ]) {
+      blocTest<UploadCubit, UploadState>(
+        'while idle, $availability shows $status',
+        // The current availability is still being read, so only the event changes the status.
+        setUp: () => when(() => nfc.availability()).thenAnswer((_) => Completer<NfcAvailability>().future),
+        build: build,
+        seed: () => const UploadState(size: _size, status: UploadStatus.done),
+        act: (cubit) async {
+          unawaited(cubit.onScreenOpened());
+          events.add(AvailabilityChanged(availability));
+        },
+        expect: () => [_status(status)],
+      );
+    }
+
+    test('during a send, the status is not changed', () async {
+      final probe = Completer<DeviceInfo>();
+      when(() => driver.probe(any())).thenAnswer((_) => probe.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      events.add(const AvailabilityChanged(NfcAvailability.off));
+      await pumpEventQueue();
+      expect(cubit.state.status, UploadStatus.reading);
+
+      probe.complete(_info(_size));
+      await pumpEventQueue();
+      expect(cubit.state.status, UploadStatus.done);
+      await cubit.close();
+    });
+  });
+
+  group('`close`', () {
+    test('a send finishing after `close` emits nothing and still cleans up', () async {
+      final send = Completer<void>();
+      when(
+        () => driver.send(
+          any(),
+          any(),
+          onProgress: any(named: 'onProgress'),
+          onRefreshing: any(named: 'onRefreshing'),
+        ),
+      ).thenAnswer((_) => send.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      await cubit.close();
+
+      send.complete();
+      await pumpEventQueue();
+      verify(() => tag.close()).called(1);
+      verify(() => nfc.setKeepScreenOn(false)).called(1);
+    });
+
+    test('closes a tag still waiting for its turn', () async {
+      final second = _MockTag();
+      when(() => second.close()).thenAnswer((_) async {});
+      final probe = Completer<DeviceInfo>();
+      when(() => driver.probe(any())).thenAnswer((_) => probe.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      await discover(second);
+      await cubit.close();
+      verify(() => second.close()).called(1);
+
+      probe.completeError(const TagLostException());
+      await pumpEventQueue();
+      verifyNever(() => driver.probe(second));
+    });
+
+    test('a photo arriving after `close` emits nothing', () async {
+      final picked = Completer<ui.Image?>();
+      when(() => photos.pick()).thenAnswer((_) => picked.future);
+      final cubit = build();
+      final choosing = cubit.onChoosePhotoTapped();
+      await cubit.close();
+      picked.complete(_MockImage());
+      await choosing;
+    });
+
+    test('a failed pick after `close` emits nothing', () async {
+      final picked = Completer<ui.Image?>();
+      when(() => photos.pick()).thenAnswer((_) => picked.future);
+      final cubit = build();
+      final choosing = cubit.onChoosePhotoTapped();
+      await cubit.close();
+      picked.completeError(PlatformException(code: 'x'));
+      await choosing;
+    });
+
+    test('a frame dithered after `close` emits nothing', () async {
+      final cubit = build();
+      final framed = cubit.onFramed(Uint32List(4));
+      await cubit.close();
+      await framed;
+    });
+  });
+}
