@@ -37,6 +37,24 @@ class _Cubit extends Cubit<_State> {
   void onCounted() => emit(_State(count: state.count + 1, sideEffects: state.sideEffects));
 }
 
+/// Breaks the contract: removing an effect leaves the state as it was.
+class _StuckState with WithSideEffects<_StuckState, _Effect> {
+  const _StuckState();
+
+  @override
+  List<_Effect> get sideEffects => const [_a];
+
+  @override
+  _StuckState withSideEffects(List<_Effect> sideEffects) => this;
+}
+
+class _StuckCubit extends Cubit<_StuckState> {
+  _StuckCubit() : super(const _StuckState());
+
+  /// A Cubit's first emit goes through even when the state is equal; later ones are dropped.
+  void onStarted() => emit(state);
+}
+
 const _a = _Effect('a');
 const _b = _Effect('b');
 
@@ -114,6 +132,55 @@ void main() {
 
       expect(handled, [_a, _a]);
       expect(cubit.state.sideEffects, isEmpty);
+    });
+
+    testWidgets('handles effects emitted before it subscribes once each, with no later state change', (tester) async {
+      cubit
+        ..onEffect(_a)
+        ..onEffect(_b);
+
+      await pump(tester);
+      await tester.pumpAndSettle();
+
+      expect(handled, [_a, _b]);
+      expect(cubit.state.sideEffects, isEmpty);
+    });
+
+    testWidgets('handles an effect emitted while the provider creates the Cubit', (tester) async {
+      await tester.pumpWidget(
+        BlocProvider(
+          create: (_) => _Cubit()..onEffect(_a),
+          child: BlocSideEffectHandler<_Cubit, _State, _Effect>(
+            listener: (context, sideEffect) => handled.add(sideEffect),
+            child: const SizedBox(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(handled, [_a]);
+    });
+
+    testWidgets('asserts instead of looping when removing an effect does not change the state', (tester) async {
+      final stuck = _StuckCubit()..onStarted();
+      addTearDown(stuck.close);
+
+      await tester.pumpWidget(
+        BlocProvider.value(
+          value: stuck,
+          child: BlocSideEffectHandler<_StuckCubit, _StuckState, _Effect>(
+            listener: (context, sideEffect) {
+              handled.add(sideEffect);
+              // Keeps this test finite if the guard is missing.
+              if (handled.length > 3) throw StateError('looping');
+            },
+            child: const SizedBox(),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isAssertionError);
+      expect(handled, isEmpty);
     });
   });
 }
