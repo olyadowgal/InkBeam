@@ -1,0 +1,7 @@
+*.xapk
+.DS_Store
+build/
+.gradle/
+local.properties
+.idea/
+.superpowers/
