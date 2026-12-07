@@ -477,6 +477,18 @@ void main() {
       await cubit.close();
     });
 
+    test('a discovery after the clock was set back does not count as resting', () async {
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      clearInteractions(driver);
+
+      clock = _start.subtract(const Duration(hours: 1));
+      await discover(tag);
+      verify(() => driver.probe(tag)).called(1);
+      await cubit.close();
+    });
+
     blocTest<UploadCubit, UploadState>(
       'no photo: `needPhoto`, nothing sent',
       build: build,

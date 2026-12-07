@@ -178,7 +178,9 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _handleDiscovery(NfcEvent discovery) async {
     // A device still lying on the phone can be rediscovered; do not send it all again.
     final doneAt = _doneAt;
-    final resting = doneAt != null && _now().difference(doneAt) < _resendPause;
+    final elapsed = doneAt == null ? null : _now().difference(doneAt);
+    // A wall clock set back makes the time negative; that is not a recent send.
+    final resting = elapsed != null && !elapsed.isNegative && elapsed < _resendPause;
     switch (discovery) {
       case TagDiscovered(:final tag) when resting:
         await _closeTag(tag);
