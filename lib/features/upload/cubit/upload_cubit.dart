@@ -86,10 +86,11 @@ class UploadCubit extends Cubit<UploadState> {
     _update((s) => s.copyWith(preview: () => null));
   }
 
-  /// [argb] is the framed photo at screen resolution, row-major; it is dithered off the UI thread.
-  Future<void> onFramed(Uint32List argb) async {
+  /// [argb] is the framed photo at [framedFor] resolution, row-major; it is dithered off the UI thread. A frame
+  /// made for another size is dropped, even one with the same pixel count such as 300 x 400 for 400 x 300.
+  Future<void> onFramed(Uint32List argb, ScreenSize framedFor) async {
     final size = state.size;
-    if (argb.length != size.width * size.height) return;
+    if (framedFor != size || argb.length != size.width * size.height) return;
     final framing = ++_framing;
     final preview = await compute(_dither, (argb, size));
     if (framing == _framing) _update((s) => s.copyWith(preview: () => preview));

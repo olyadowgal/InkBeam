@@ -28,8 +28,8 @@ class CropView extends StatefulWidget {
   final ScreenSize size;
   final VoidCallback onFramingStarted;
 
-  /// The framed part of the photo as [size] ARGB pixels, row-major.
-  final ValueChanged<Uint32List> onFramed;
+  /// The framed part of the photo as ARGB pixels, row-major, and the screen size it was rendered for.
+  final void Function(Uint32List argb, ScreenSize size) onFramed;
 
   @override
   State<CropView> createState() => _CropViewState();
@@ -143,7 +143,8 @@ class _CropViewState extends State<CropView> {
     // A finger still down will end the framing itself.
     if (!mounted || photo == null || transform == null || _pointers.isNotEmpty) return;
     final generation = ++_generation;
-    final ScreenSize(:width, :height) = widget.size;
+    final size = widget.size;
+    final ScreenSize(:width, :height) = size;
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder)..drawColor(Color(InkColor.white.argb), BlendMode.src);
@@ -156,7 +157,7 @@ class _CropViewState extends State<CropView> {
     image.dispose();
 
     if (data == null || !mounted || generation != _generation) return;
-    widget.onFramed(_toArgb(data));
+    widget.onFramed(_toArgb(data), size);
   }
 
   void _decodePreview() {

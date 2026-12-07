@@ -45,7 +45,7 @@ class UploadView extends StatelessWidget {
                       preview: state.preview,
                       size: state.size,
                       onFramingStarted: cubit.onFramingStarted,
-                      onFramed: (argb) => unawaited(cubit.onFramed(argb)),
+                      onFramed: (argb, size) => unawaited(cubit.onFramed(argb, size)),
                     ),
                   ),
                   const SizedBox(height: 8),

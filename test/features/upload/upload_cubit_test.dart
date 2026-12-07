@@ -356,7 +356,7 @@ void main() {
 
     test('drops a preview still being dithered', () async {
       final cubit = build();
-      final framed = cubit.onFramed(Uint32List.fromList([0xFFFFFFFF, 0xFF000000, 0xFFFF0000, 0xFFFFFF00]));
+      final framed = cubit.onFramed(Uint32List.fromList([0xFFFFFFFF, 0xFF000000, 0xFFFF0000, 0xFFFFFF00]), _size);
       cubit.onFramingStarted();
       await framed;
       expect(cubit.state.preview, isNull);
@@ -369,22 +369,32 @@ void main() {
 
     test('dithers the frame into the preview', () async {
       final cubit = build();
-      await cubit.onFramed(argb);
+      await cubit.onFramed(argb, _size);
       expect(cubit.state.preview, floydSteinberg(argb, _size));
       await cubit.close();
     });
 
     test('ignores a frame made for another size', () async {
       final cubit = build();
-      await cubit.onFramed(Uint32List(9));
+      await cubit.onFramed(Uint32List(9), _size);
       expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    test('ignores a frame made for the same pixel count but another shape', () async {
+      const wide = ScreenSize(4, 1);
+      final cubit = build()..emit(const UploadState(size: wide));
+      await cubit.onFramed(argb, const ScreenSize(1, 4));
+      expect(cubit.state.preview, isNull);
+      await cubit.onFramed(argb, wide);
+      expect(cubit.state.preview, floydSteinberg(argb, wide));
       await cubit.close();
     });
 
     test('only the latest frame becomes the preview', () async {
       final cubit = build();
-      final first = cubit.onFramed(Uint32List.fromList([0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000]));
-      final second = cubit.onFramed(argb);
+      final first = cubit.onFramed(Uint32List.fromList([0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000]), _size);
+      final second = cubit.onFramed(argb, _size);
       await Future.wait([second, first]);
       expect(cubit.state.preview, floydSteinberg(argb, _size));
       await cubit.close();
@@ -861,7 +871,7 @@ void main() {
       expect(cubit.state.status, UploadStatus.sending);
 
       final white = Uint32List.fromList([0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF]);
-      await cubit.onFramed(white);
+      await cubit.onFramed(white, _size);
       expect(cubit.state.preview, List.filled(4, InkColor.white));
       expect(cubit.state.status, UploadStatus.sending);
 
@@ -1020,7 +1030,7 @@ void main() {
 
     test('a frame dithered after `close` emits nothing', () async {
       final cubit = build();
-      final framed = cubit.onFramed(Uint32List(4));
+      final framed = cubit.onFramed(Uint32List(4), _size);
       await cubit.close();
       await framed;
     });

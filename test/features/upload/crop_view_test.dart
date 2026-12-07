@@ -30,10 +30,12 @@ Future<void> _render(WidgetTester tester) async {
 
 void main() {
   late List<Uint32List> framed;
+  late List<ScreenSize> framedSizes;
   late int started;
 
   setUp(() {
     framed = [];
+    framedSizes = [];
     started = 0;
   });
 
@@ -53,7 +55,10 @@ void main() {
             preview: preview,
             size: size,
             onFramingStarted: () => started++,
-            onFramed: framed.add,
+            onFramed: (argb, size) {
+              framed.add(argb);
+              framedSizes.add(size);
+            },
           ),
         ),
       ),
@@ -127,6 +132,7 @@ void main() {
     await _render(tester);
 
     expect(framed.map((f) => f.length), [16, 32]);
+    expect(framedSizes, const [ScreenSize(4, 4), ScreenSize(8, 4)]);
   });
 
   testWidgets('starts centred again for a new photo', (tester) async {
