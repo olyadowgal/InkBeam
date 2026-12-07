@@ -150,12 +150,14 @@ void main() {
       expect(calls.single.arguments, {'tagId': 3, 'milliseconds': 30000});
     });
 
-    test('turns no_tag into `TagLostException`', () async {
-      final tag = await discover();
-      errorCode = 'no_tag';
+    for (final code in ['tag_lost', 'no_tag']) {
+      test('turns $code into `TagLostException`', () async {
+        final tag = await discover();
+        errorCode = code;
 
-      await expectLater(tag.setTimeout(Duration.zero), throwsA(isA<TagLostException>()));
-    });
+        await expectLater(tag.setTimeout(Duration.zero), throwsA(isA<TagLostException>()));
+      });
+    }
   });
 
   group('`NfcTag.close`', () {
@@ -168,11 +170,20 @@ void main() {
       expect(calls.single.arguments, {'tagId': 4});
     });
 
-    test('ignores a tag that is already gone', () async {
-      final tag = await discover();
-      errorCode = 'no_tag';
+    for (final code in ['tag_lost', 'no_tag']) {
+      test('ignores a tag that is already gone ($code)', () async {
+        final tag = await discover();
+        errorCode = code;
 
-      await expectLater(tag.close(), completes);
+        await expectLater(tag.close(), completes);
+      });
+    }
+
+    test('rethrows other errors', () async {
+      final tag = await discover();
+      errorCode = 'boom';
+
+      await expectLater(tag.close(), throwsA(isA<PlatformException>()));
     });
   });
 }

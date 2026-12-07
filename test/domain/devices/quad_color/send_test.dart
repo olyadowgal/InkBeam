@@ -215,6 +215,16 @@ void main() {
       expect(refreshPolls(tag), 200);
     });
 
+    test('rethrows a lost tag unchanged at the init command, the first after the probe', () async {
+      const lost = TagLostException();
+      final inner = fakeDevice();
+      final tag = FakeTag((i, apdu) => i == 2 ? throw lost : inner.respond(i, apdu));
+
+      await expectLater(send(tag), throwsA(same(lost)));
+      expect(tag.sent, hasLength(3));
+      expect(payloads(tag).last.sublist(0, 6), hex('004A090000FF'));
+    });
+
     test('rethrows a lost tag unchanged, mid-data', () async {
       const lost = TagLostException();
       final inner = fakeDevice();
