@@ -28,7 +28,16 @@ final class UploadState extends Equatable with WithSideEffects<UploadState, Uplo
 
   final ui.Image? photo;
 
-  /// The dithered frame for [size] that the next tap sends; null until framing settles.
+  /// Applied to the photo before dithering, as are [brightness] and [contrast].
+  final Look look;
+
+  /// -100 to 100.
+  final int brightness;
+
+  /// -100 to 100.
+  final int contrast;
+
+  /// The dithered frame for [size] that the next tap sends; null until framing and settings settle.
   final List<InkColor>? preview;
 
   /// The size the device reported when the status is [UploadStatus.unexpectedSize].
@@ -44,6 +53,9 @@ final class UploadState extends Equatable with WithSideEffects<UploadState, Uplo
     this.status = UploadStatus.ready,
     this.progress = 0,
     this.photo,
+    this.look = Look.auto,
+    this.brightness = 0,
+    this.contrast = 0,
     this.preview,
     this.rejectedSize,
     this.sendTestPattern = false,
@@ -51,7 +63,19 @@ final class UploadState extends Equatable with WithSideEffects<UploadState, Uplo
   });
 
   @override
-  List<Object?> get props => [status, size, progress, photo, preview, rejectedSize, sendTestPattern, sideEffects];
+  List<Object?> get props => [
+    status,
+    size,
+    progress,
+    photo,
+    look,
+    brightness,
+    contrast,
+    preview,
+    rejectedSize,
+    sendTestPattern,
+    sideEffects,
+  ];
 
   /// Nullable fields take a function, so they can be set back to null.
   UploadState copyWith({
@@ -59,6 +83,9 @@ final class UploadState extends Equatable with WithSideEffects<UploadState, Uplo
     ScreenSize? size,
     double? progress,
     ui.Image? Function()? photo,
+    Look? look,
+    int? brightness,
+    int? contrast,
     List<InkColor>? Function()? preview,
     ScreenSize? Function()? rejectedSize,
     bool? sendTestPattern,
@@ -68,6 +95,9 @@ final class UploadState extends Equatable with WithSideEffects<UploadState, Uplo
     size: size ?? this.size,
     progress: progress ?? this.progress,
     photo: photo == null ? this.photo : photo(),
+    look: look ?? this.look,
+    brightness: brightness ?? this.brightness,
+    contrast: contrast ?? this.contrast,
     preview: preview == null ? this.preview : preview(),
     rejectedSize: rejectedSize == null ? this.rejectedSize : rejectedSize(),
     sendTestPattern: sendTestPattern ?? this.sendTestPattern,

@@ -11,16 +11,18 @@ import 'package:inkbeam/data/photo_repository.dart';
 import 'package:inkbeam/data/settings_repository.dart';
 import 'package:inkbeam/domain/devices/eink_driver.dart';
 import 'package:inkbeam/domain/devices/exceptions.dart';
+import 'package:inkbeam/domain/imaging/adjust.dart';
 import 'package:inkbeam/domain/imaging/dither.dart';
 import 'package:inkbeam/domain/imaging/test_pattern.dart';
 import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/ink_color.dart';
+import 'package:inkbeam/domain/models/look.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
 
 part 'upload_side_effect.dart';
 part 'upload_state.dart';
 
-/// Chooses and frames the photo, and sends it to each device tapped against the phone.
+/// Chooses, frames and adjusts the photo, and sends it to each device tapped against the phone.
 class UploadCubit extends Cubit<UploadState> {
   static const _maxSide = 800;
   static const _resendPause = Duration(seconds: 8);
@@ -47,7 +49,14 @@ class UploadCubit extends Cubit<UploadState> {
   NfcAvailability? _availabilityDuringAttempt;
   DateTime? _doneAt;
 
-  /// Bumped whenever a preview being dithered or a photo being loaded goes stale.
+  /// The last framed photo at [UploadState.size], unadjusted, so a new setting can be applied to it. Null while the
+  /// framing changes.
+  Uint32List? _pixels;
+
+  /// True while a slider is dragged; nothing is rendered until it is released.
+  bool _sliding = false;
+
+  /// Bumped whenever a preview being rendered or a photo being loaded goes stale.
   int _framing = 0;
   int _choosing = 0;
 
@@ -105,18 +114,42 @@ class UploadCubit extends Cubit<UploadState> {
   }
 
   void onFramingStarted() {
-    _framing++;
-    _update((s) => s.copyWith(preview: () => null));
+    _pixels = null;
+    _dropPreview();
   }
 
-  /// [argb] is the framed photo at [framedFor] resolution, row-major; it is dithered off the UI thread. A frame
-  /// made for another size is dropped, even one with the same pixel count such as 300 x 400 for 400 x 300.
+  /// [argb] is the framed photo at [framedFor] resolution, row-major. A frame made for another size is dropped,
+  /// even one with the same pixel count such as 300 x 400 for 400 x 300.
   Future<void> onFramed(Uint32List argb, ScreenSize framedFor) async {
     final size = state.size;
     if (framedFor != size || argb.length != size.width * size.height) return;
-    final framing = ++_framing;
-    final preview = await compute(_dither, (argb, size));
-    if (framing == _framing) _update((s) => s.copyWith(preview: () => preview));
+    _pixels = argb;
+    await _render();
+  }
+
+  void onLookSelected(Look look) {
+    if (look == state.look) return;
+    _change((s) => s.copyWith(look: look, preview: () => null));
+  }
+
+  void onSliderStarted() {
+    _sliding = true;
+    _dropPreview();
+  }
+
+  void onBrightnessChanged(int brightness) {
+    if (brightness == state.brightness) return;
+    _change((s) => s.copyWith(brightness: brightness, preview: () => null));
+  }
+
+  void onContrastChanged(int contrast) {
+    if (contrast == state.contrast) return;
+    _change((s) => s.copyWith(contrast: contrast, preview: () => null));
+  }
+
+  void onSliderReleased() {
+    _sliding = false;
+    unawaited(_render());
   }
 
   void onTestPatternToggled(bool on) => _update((s) => s.copyWith(sendTestPattern: on));
@@ -126,6 +159,29 @@ class UploadCubit extends Cubit<UploadState> {
     await _events?.cancel();
     _dropWaiting();
     return super.close();
+  }
+
+  /// [change] must drop the preview in the same step, so no state pairs a new setting with the old preview.
+  void _change(UploadState Function(UploadState state) change) {
+    _update(change);
+    unawaited(_render());
+  }
+
+  void _dropPreview() {
+    _framing++;
+    _update((s) => s.copyWith(preview: () => null));
+  }
+
+  /// Adjusts and dithers the framed photo off the UI thread. The old preview is dropped at once, so a tap meanwhile
+  /// cannot send it.
+  Future<void> _render() async {
+    _dropPreview();
+    final pixels = _pixels;
+    if (pixels == null || _sliding) return;
+    final framing = _framing;
+    final UploadState(:size, :look, :brightness, :contrast) = state;
+    final preview = await compute(_renderPreview, (pixels, size, look, brightness, contrast));
+    if (framing == _framing) _update((s) => s.copyWith(preview: () => preview));
   }
 
   Future<void> _readAvailability() async {
@@ -154,7 +210,9 @@ class UploadCubit extends Cubit<UploadState> {
       if (photo == null || choosing != _choosing) return;
       _choosing++;
       _framing++;
-      _update((s) => s.copyWith(photo: () => photo, preview: () => null));
+      _pixels = null;
+      _sliding = false;
+      _update((s) => s.copyWith(photo: () => photo, preview: () => null, brightness: 0, contrast: 0));
     } on NoPhotoPickerException {
       _update((s) => s + const ShowNoPhotoPicker());
     } on Exception catch (e) {
@@ -246,6 +304,7 @@ class UploadCubit extends Cubit<UploadState> {
       final changed = device != state.size;
       if (changed) {
         _framing++;
+        _pixels = null;
         unawaited(_saveScreenSize(device));
         _update((s) => s.copyWith(size: device, preview: () => null));
       }
@@ -326,4 +385,7 @@ class UploadCubit extends Cubit<UploadState> {
   }
 }
 
-List<InkColor> _dither((Uint32List, ScreenSize) frame) => floydSteinberg(frame.$1, frame.$2);
+List<InkColor> _renderPreview((Uint32List, ScreenSize, Look, int, int) frame) {
+  final (argb, size, look, brightness, contrast) = frame;
+  return floydSteinberg(adjust(argb, look: look, brightness: brightness, contrast: contrast), size);
+}

@@ -14,11 +14,13 @@ import 'package:inkbeam/data/settings_repository.dart';
 import 'package:inkbeam/domain/devices/eink_driver.dart';
 import 'package:inkbeam/domain/devices/exceptions.dart';
 import 'package:inkbeam/domain/devices/tag_connection.dart';
+import 'package:inkbeam/domain/imaging/adjust.dart';
 import 'package:inkbeam/domain/imaging/dither.dart';
 import 'package:inkbeam/domain/imaging/test_pattern.dart';
 import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/device_info.dart';
 import 'package:inkbeam/domain/models/ink_color.dart';
+import 'package:inkbeam/domain/models/look.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
 import 'package:inkbeam/features/upload/cubit/upload_cubit.dart';
 import 'package:mocktail/mocktail.dart';
@@ -45,6 +47,15 @@ DeviceInfo _info(ScreenSize size) => DeviceInfo(size, 'V1-600', Uint8List(4), Ui
 
 /// A stand-in for the driver's packing: one byte per pixel, its colour code.
 Uint8List _encode(List<InkColor> pixels) => Uint8List.fromList([for (final pixel in pixels) pixel.code]);
+
+/// What the cubit should make of a framed photo with these settings.
+List<InkColor> _rendered(
+  Uint32List argb,
+  ScreenSize size, {
+  Look look = Look.auto,
+  int brightness = 0,
+  int contrast = 0,
+}) => floydSteinberg(adjust(argb, look: look, brightness: brightness, contrast: contrast), size);
 
 TypeMatcher<UploadState> _status(UploadStatus status) => isA<UploadState>().having((s) => s.status, 'status', status);
 
@@ -500,7 +511,17 @@ void main() {
     test('dithers the frame into the preview', () async {
       final cubit = build();
       await cubit.onFramed(argb, _size);
-      expect(cubit.state.preview, floydSteinberg(argb, _size));
+      expect(cubit.state.preview, _rendered(argb, _size));
+      await cubit.close();
+    });
+
+    test('previews with the current look and sliders', () async {
+      const settings = UploadState(size: _size, look: Look.blackAndWhite, brightness: 30, contrast: -20);
+      final expected = _rendered(argb, _size, look: Look.blackAndWhite, brightness: 30, contrast: -20);
+      expect(expected, isNot(_rendered(argb, _size)));
+      final cubit = build()..emit(settings);
+      await cubit.onFramed(argb, _size);
+      expect(cubit.state.preview, expected);
       await cubit.close();
     });
 
@@ -517,7 +538,7 @@ void main() {
       await cubit.onFramed(argb, const ScreenSize(1, 4));
       expect(cubit.state.preview, isNull);
       await cubit.onFramed(argb, wide);
-      expect(cubit.state.preview, floydSteinberg(argb, wide));
+      expect(cubit.state.preview, _rendered(argb, wide));
       await cubit.close();
     });
 
@@ -526,9 +547,224 @@ void main() {
       final first = cubit.onFramed(Uint32List.fromList([0xFF000000, 0xFF000000, 0xFF000000, 0xFF000000]), _size);
       final second = cubit.onFramed(argb, _size);
       await Future.wait([second, first]);
-      expect(cubit.state.preview, floydSteinberg(argb, _size));
+      expect(cubit.state.preview, _rendered(argb, _size));
       await cubit.close();
     });
+  });
+
+  group('looks and sliders', () {
+    final argb = Uint32List.fromList([0xFF808080, 0xFF303030, 0xFFB0A020, 0xFF902020]);
+    final auto = _rendered(argb, _size);
+    final mono = _rendered(argb, _size, look: Look.blackAndWhite);
+    final darker = _rendered(argb, _size, brightness: -100);
+
+    Future<UploadCubit> framed() async {
+      final cubit = build();
+      await cubit.onFramed(argb, _size);
+      return cubit;
+    }
+
+    /// Renderings run in other isolates, so they are waited for rather than pumped.
+    Future<void> rendered(UploadCubit cubit) async {
+      if (cubit.state.preview == null) await cubit.stream.firstWhere((s) => s.preview != null);
+    }
+
+    test('the settings used below give different previews', () {
+      expect(mono, isNot(auto));
+      expect(darker, isNot(auto));
+    });
+
+    test('defaults to `auto` with the sliders in the middle', () {
+      const state = UploadState(size: _size);
+      expect((state.look, state.brightness, state.contrast), (Look.auto, 0, 0));
+    });
+
+    test('choosing a look re-renders from the same pixels', () async {
+      final cubit = await framed();
+      cubit.onLookSelected(Look.blackAndWhite);
+      expect(cubit.state.look, Look.blackAndWhite);
+      expect(cubit.state.preview, isNull);
+      await rendered(cubit);
+      expect(cubit.state.preview, mono);
+      cubit.onLookSelected(Look.auto);
+      await rendered(cubit);
+      expect(cubit.state.preview, auto);
+      await cubit.close();
+    });
+
+    test('choosing the current look keeps the preview', () async {
+      final cubit = await framed();
+      cubit.onLookSelected(Look.auto);
+      expect(cubit.state.preview, auto);
+      await cubit.close();
+    });
+
+    test('a tap while a setting is being applied gives `needPhoto`', () async {
+      final cubit = await framed();
+      await cubit.onScreenOpened();
+      cubit.onLookSelected(Look.blackAndWhite);
+      // The probe answers at once, before the rendering isolate can.
+      events.add(TagDiscovered(tag));
+      final attempt = await cubit.stream.firstWhere(
+        (s) => s.status != UploadStatus.reading && s.status != UploadStatus.ready,
+      );
+      expect(attempt.status, UploadStatus.needPhoto);
+      verifyNothingSent();
+      await rendered(cubit);
+      await cubit.close();
+    });
+
+    test('the last of several quick choices wins', () async {
+      final cubit = await framed();
+      final previews = <List<InkColor>>[];
+      final subscription = cubit.stream.listen((s) {
+        if (s.preview case final preview?) previews.add(preview);
+      });
+      cubit
+        ..onLookSelected(Look.original)
+        ..onLookSelected(Look.vivid)
+        ..onLookSelected(Look.blackAndWhite);
+      await rendered(cubit);
+      // Long enough for the overtaken renderings to end too.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(previews, [mono]);
+      expect(cubit.state.preview, mono);
+      await subscription.cancel();
+      await cubit.close();
+    });
+
+    test('dragging a slider drops the preview until it is released', () async {
+      final cubit = await framed();
+      cubit.onSliderStarted();
+      expect(cubit.state.preview, isNull);
+      cubit
+        ..onBrightnessChanged(20)
+        ..onBrightnessChanged(-100);
+      expect(cubit.state.brightness, -100);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      cubit.onSliderReleased();
+      await rendered(cubit);
+      expect(cubit.state.preview, darker);
+      await cubit.close();
+    });
+
+    test('the contrast slider is applied too', () async {
+      final cubit = await framed();
+      cubit
+        ..onSliderStarted()
+        ..onContrastChanged(-70)
+        ..onSliderReleased();
+      expect(cubit.state.contrast, -70);
+      await rendered(cubit);
+      expect(cubit.state.preview, _rendered(argb, _size, contrast: -70));
+      await cubit.close();
+    });
+
+    test('releasing an unmoved slider brings the preview back', () async {
+      final cubit = await framed();
+      cubit
+        ..onSliderStarted()
+        ..onSliderReleased();
+      await rendered(cubit);
+      expect(cubit.state.preview, auto);
+      await cubit.close();
+    });
+
+    test('a value changed without a drag is applied at once', () async {
+      final cubit = await framed();
+      cubit.onBrightnessChanged(-100);
+      expect(cubit.state.preview, isNull);
+      await rendered(cubit);
+      expect(cubit.state.preview, darker);
+      await cubit.close();
+    });
+
+    test('a rendering still running when a drag starts is dropped', () async {
+      final cubit = await framed();
+      cubit
+        ..onLookSelected(Look.blackAndWhite)
+        ..onSliderStarted();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    test('a frame or a look arriving during a drag waits for the release', () async {
+      final cubit = build()..onSliderStarted();
+      await cubit.onFramed(argb, _size);
+      cubit.onLookSelected(Look.blackAndWhite);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      cubit.onSliderReleased();
+      await rendered(cubit);
+      expect(cubit.state.preview, mono);
+      await cubit.close();
+    });
+
+    test('a setting changed while the photo is being reframed does not bring the old crop back', () async {
+      final cubit = await framed();
+      cubit
+        ..onFramingStarted()
+        ..onLookSelected(Look.blackAndWhite);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    test('a new photo resets the sliders, keeps the look and drops the old pixels', () async {
+      final picked = _MockImage();
+      when(() => photos.pick()).thenAnswer((_) async => picked);
+      final cubit = await framed();
+      cubit
+        ..onLookSelected(Look.vivid)
+        ..onBrightnessChanged(10)
+        ..onContrastChanged(20);
+      await cubit.onChoosePhotoTapped();
+      expect(cubit.state, UploadState(size: _size, photo: picked, look: Look.vivid));
+      cubit.onLookSelected(Look.blackAndWhite);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    test('a new photo arriving during a drag does not leave rendering held back', () async {
+      when(() => photos.pick()).thenAnswer((_) async => _MockImage());
+      final cubit = build()..onSliderStarted();
+      await cubit.onChoosePhotoTapped();
+      await cubit.onFramed(argb, _size);
+      expect(cubit.state.preview, auto);
+      await cubit.close();
+    });
+
+    test('a screen size change drops the stored pixels', () async {
+      when(() => driver.probe(any())).thenAnswer((_) async => _info(const ScreenSize(3, 2)));
+      final cubit = await framed();
+      await cubit.onScreenOpened();
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.sizeChanged);
+      cubit.onLookSelected(Look.blackAndWhite);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(cubit.state.preview, isNull);
+      await cubit.close();
+    });
+
+    blocTest<UploadCubit, UploadState>(
+      'without a photo the settings only change the state',
+      build: build,
+      act: (cubit) => cubit
+        ..onLookSelected(Look.vivid)
+        ..onSliderStarted()
+        ..onBrightnessChanged(5)
+        ..onContrastChanged(-5)
+        ..onSliderReleased(),
+      wait: const Duration(milliseconds: 100),
+      expect: () => const [
+        UploadState(size: _size, look: Look.vivid),
+        UploadState(size: _size, look: Look.vivid, brightness: 5),
+        UploadState(size: _size, look: Look.vivid, brightness: 5, contrast: -5),
+      ],
+    );
   });
 
   group('`onTestPatternToggled`', () {
