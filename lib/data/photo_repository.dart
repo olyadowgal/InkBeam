@@ -1,11 +1,11 @@
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-
-import '../domain/models/captured_photo.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
 
 /// No app on this phone can choose photos.
 class NoPhotoPickerException implements Exception {
@@ -53,9 +53,15 @@ class PhotoRepository {
     return file == null ? null : _decode(file);
   }
 
-  /// The captured photo, flipped horizontally when it is mirrored.
+  /// The captured photo, flipped horizontally when it is mirrored. Its file is deleted, also when it cannot be
+  /// decoded.
   Future<ui.Image> load(CapturedPhoto photo) async {
-    final image = await _decode(XFile(photo.path));
+    final ui.Image image;
+    try {
+      image = await _decode(XFile(photo.path));
+    } finally {
+      await _delete(photo.path);
+    }
     return photo.mirrored ? _flip(image) : image;
   }
 
@@ -73,6 +79,14 @@ class PhotoRepository {
       return (await codec.getNextFrame()).image;
     } finally {
       codec.dispose();
+    }
+  }
+
+  Future<void> _delete(String path) async {
+    try {
+      await File(path).delete();
+    } on FileSystemException catch (e) {
+      debugPrint('Could not delete the captured photo: $e');
     }
   }
 

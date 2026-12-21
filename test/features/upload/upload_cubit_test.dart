@@ -16,6 +16,7 @@ import 'package:inkbeam/domain/devices/exceptions.dart';
 import 'package:inkbeam/domain/devices/tag_connection.dart';
 import 'package:inkbeam/domain/imaging/dither.dart';
 import 'package:inkbeam/domain/imaging/test_pattern.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/device_info.dart';
 import 'package:inkbeam/domain/models/ink_color.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
@@ -341,6 +342,135 @@ void main() {
       recovered.complete(_MockImage());
       await pumpEventQueue();
       expect(cubit.state.photo, picked);
+      await cubit.close();
+    });
+  });
+
+  group('`onCameraOpened`', () {
+    test('is true, and `onChoosePhotoTapped` is ignored while the camera is open', () async {
+      final cubit = build();
+      expect(cubit.onCameraOpened(), isTrue);
+      await cubit.onChoosePhotoTapped();
+      verifyNever(() => photos.pick());
+      await cubit.close();
+    });
+
+    test('is false while a pick is in progress, and tags are not ignored', () async {
+      final picked = Completer<ui.Image?>();
+      when(() => photos.pick()).thenAnswer((_) => picked.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      final choosing = cubit.onChoosePhotoTapped();
+      expect(cubit.onCameraOpened(), isFalse);
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.needPhoto);
+      picked.complete(null);
+      await choosing;
+      await cubit.close();
+    });
+
+    test('a tag discovered while the camera is open is closed and never probed', () async {
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      cubit.onCameraOpened();
+      await discover(tag);
+      events.add(const NotIsoDepDiscovered());
+      await pumpEventQueue();
+      verify(() => tag.close()).called(1);
+      verifyZeroInteractions(driver);
+      expect(cubit.state, ready);
+      await cubit.close();
+    });
+
+    test('a tag still waiting for its turn is closed and never probed', () async {
+      final second = _MockTag();
+      when(() => second.close()).thenAnswer((_) async {});
+      final probe = Completer<DeviceInfo>();
+      when(() => driver.probe(tag)).thenAnswer((_) => probe.future);
+      final cubit = build()..emit(ready);
+      await cubit.onScreenOpened();
+      await discover(tag);
+      await discover(second);
+      cubit.onCameraOpened();
+      verify(() => second.close()).called(1);
+
+      probe.completeError(const TagLostException());
+      await pumpEventQueue();
+      verifyNever(() => driver.probe(second));
+      await cubit.close();
+    });
+  });
+
+  group('`onCameraClosed`', () {
+    const shot = CapturedPhoto('shot.jpg', mirrored: true);
+    final taken = _MockImage();
+    final old = _MockImage();
+    final before = UploadState(size: _size, photo: old, preview: _preview);
+
+    blocTest<UploadCubit, UploadState>(
+      'shows the shot and drops the old preview',
+      setUp: () => when(() => photos.load(shot)).thenAnswer((_) async => taken),
+      build: build,
+      seed: () => before,
+      act: (cubit) {
+        cubit.onCameraOpened();
+        return cubit.onCameraClosed(shot);
+      },
+      expect: () => [UploadState(size: _size, photo: taken)],
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'without a shot keeps the old photo and preview',
+      build: build,
+      seed: () => before,
+      act: (cubit) {
+        cubit.onCameraOpened();
+        return cubit.onCameraClosed(null);
+      },
+      expect: () => <UploadState>[],
+      verify: (_) => verifyZeroInteractions(photos),
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'turns a failed load into `ShowPhotoError`',
+      setUp: () => when(() => photos.load(shot)).thenThrow(Exception('Invalid image data')),
+      build: build,
+      seed: () => before,
+      act: (cubit) {
+        cubit.onCameraOpened();
+        return cubit.onCameraClosed(shot);
+      },
+      expect: () => [
+        UploadState(size: _size, photo: old, preview: _preview, sideEffects: const [ShowPhotoError()]),
+      ],
+    );
+
+    test('a tag tapped while the shot decodes gives `needPhoto`', () async {
+      final decoded = Completer<ui.Image>();
+      when(() => photos.load(shot)).thenAnswer((_) => decoded.future);
+      final cubit = build()..emit(before);
+      await cubit.onScreenOpened();
+      cubit.onCameraOpened();
+      final closing = cubit.onCameraClosed(shot);
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.needPhoto);
+      verifyNothingSent();
+      verify(() => tag.close()).called(1);
+      decoded.complete(taken);
+      await closing;
+      await cubit.close();
+    });
+
+    test('tags and the picker work again afterwards', () async {
+      when(() => photos.pick()).thenAnswer((_) async => null);
+      final cubit = build()..emit(before);
+      await cubit.onScreenOpened();
+      cubit.onCameraOpened();
+      await cubit.onCameraClosed(null);
+      await cubit.onChoosePhotoTapped();
+      await discover(tag);
+      verify(() => photos.pick()).called(1);
+      verifySent(tag, _encode(_preview));
       await cubit.close();
     });
   });

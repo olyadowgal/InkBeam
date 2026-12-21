@@ -128,5 +128,29 @@ void main() {
       final pixels = await tester.runAsync(() => loadPixels(mirrored: true));
       expect(pixels, [...blue, ...red]);
     });
+
+    testWidgets('deletes the file after decoding it', (tester) async {
+      await tester.runAsync(() => loadPixels(mirrored: true));
+      expect(File('${directory.path}/photo.png').existsSync(), isFalse);
+    });
+
+    test('deletes the file when decoding fails', () async {
+      final file = File('${directory.path}/photo.png')..writeAsBytesSync([1, 2, 3]);
+      await expectLater(build().load(CapturedPhoto(file.path, mirrored: false)), throwsA(isA<Exception>()));
+      expect(file.existsSync(), isFalse);
+    });
+
+    // A read-only directory keeps the file readable but not deletable.
+    testWidgets('returns the photo when the file cannot be deleted', (tester) async {
+      final file = File('${directory.path}/photo.png');
+      addTearDown(() => Process.runSync('chmod', ['755', directory.path]));
+      final image = await tester.runAsync(() async {
+        file.writeAsBytesSync(await _redBluePng());
+        Process.runSync('chmod', ['555', directory.path]);
+        return build().load(CapturedPhoto(file.path, mirrored: false));
+      });
+      expect((image!.width, image.height), (2, 1));
+      expect(file.existsSync(), isTrue);
+    }, skip: Platform.isWindows);
   });
 }

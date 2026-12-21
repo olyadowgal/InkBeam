@@ -13,6 +13,7 @@ import 'package:inkbeam/domain/devices/eink_driver.dart';
 import 'package:inkbeam/domain/devices/exceptions.dart';
 import 'package:inkbeam/domain/imaging/dither.dart';
 import 'package:inkbeam/domain/imaging/test_pattern.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/ink_color.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
 
@@ -37,8 +38,9 @@ class UploadCubit extends Cubit<UploadState> {
   NfcEvent? _waiting;
   bool _busy = false;
 
-  /// True from the tap until the chosen photo is decoded, or the pick is cancelled or fails.
+  /// True from the tap until the chosen or captured photo is decoded, or choosing is cancelled or fails.
   bool _picking = false;
+  bool _cameraOpen = false;
   bool _availabilitySeen = false;
 
   /// The newest availability reported while an attempt was running, shown once it ends if NFC was switched off.
@@ -81,6 +83,27 @@ class UploadCubit extends Cubit<UploadState> {
     }
   }
 
+  /// False while a photo is being picked or decoded; the camera must not be opened then. Tags are ignored until
+  /// [onCameraClosed].
+  bool onCameraOpened() {
+    if (_picking) return false;
+    _picking = true;
+    _cameraOpen = true;
+    _dropWaiting();
+    return true;
+  }
+
+  /// [photo] is null when the camera was left without a shot.
+  Future<void> onCameraClosed(CapturedPhoto? photo) async {
+    if (!_cameraOpen) return;
+    _cameraOpen = false;
+    try {
+      if (photo != null) await _loadPhoto(() => _photos.load(photo));
+    } finally {
+      _picking = false;
+    }
+  }
+
   void onFramingStarted() {
     _framing++;
     _update((s) => s.copyWith(preview: () => null));
@@ -101,8 +124,7 @@ class UploadCubit extends Cubit<UploadState> {
   @override
   Future<void> close() async {
     await _events?.cancel();
-    if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
-    _waiting = null;
+    _dropWaiting();
     return super.close();
   }
 
@@ -148,11 +170,20 @@ class UploadCubit extends Cubit<UploadState> {
         _showAvailability(value);
         // The platform sends one on every resume, including the return from the photo picker.
         unawaited(_recoverPhoto());
+      case TagDiscovered(:final tag) when _cameraOpen:
+        unawaited(_closeTag(tag));
+      case NotIsoDepDiscovered() when _cameraOpen:
+        break;
       case TagDiscovered() || NotIsoDepDiscovered():
-        if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
+        _dropWaiting();
         _waiting = event;
         if (!_busy) unawaited(_handleDiscoveries());
     }
+  }
+
+  void _dropWaiting() {
+    if (_waiting case TagDiscovered(:final tag)) unawaited(_closeTag(tag));
+    _waiting = null;
   }
 
   /// While an attempt runs its status stays on screen; NFC being switched off makes the attempt fail anyway, and
