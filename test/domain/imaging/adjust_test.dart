@@ -47,8 +47,27 @@ void main() {
       }
     });
 
-    test('stretches a grey ramp to the full range under `Look.auto`', () {
+    test('stretches a narrow grey ramp by the minimum span only under `Look.auto`', () {
       final output = adjust(ramp, look: Look.auto);
+
+      // 255 * (((80 - 53) * 255 / 96) / 255) ^ 0.8 = 92.4
+      expect(output.first, _grey(92));
+      expect(output.last, _grey(255));
+    });
+
+    test('keeps the darkest pixel of a light ramp light under `Look.auto`', () {
+      final input = Uint32List.fromList([for (var v = 180; v <= 230; v++) _grey(v)]);
+
+      final output = adjust(input, look: Look.auto);
+
+      expect(_channels(output.first).first, greaterThan(100));
+      expect(output.last, _grey(255));
+    });
+
+    test('stretches a ramp wider than the minimum span to the full range', () {
+      final input = Uint32List.fromList([for (var v = 60; v <= 180; v++) _grey(v)]);
+
+      final output = adjust(input, look: Look.auto);
 
       expect(output.first, _grey(0));
       expect(output.last, _grey(255));
@@ -57,8 +76,8 @@ void main() {
     test('ignores outliers beyond the 1st and 99th percentiles', () {
       final input = Uint32List.fromList([
         _grey(0),
-        for (var i = 0; i < 100; i++) _grey(100),
-        for (var i = 0; i < 100; i++) _grey(150),
+        for (var i = 0; i < 100; i++) _grey(50),
+        for (var i = 0; i < 100; i++) _grey(200),
         _grey(255),
       ]);
 

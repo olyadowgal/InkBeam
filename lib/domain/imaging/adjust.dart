@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:inkbeam/domain/models/look.dart';
 
 const _minLevelSpan = 32;
+
+/// Narrower ranges are stretched as if this wide, so an unevenly lit blank page does not turn partly black.
+const _minStretchSpan = 96;
 const _gamma = 0.8;
 
 /// Applies [look] and then the sliders to row-major ARGB pixels, returning a new list. Alpha is kept.
@@ -54,9 +57,10 @@ Float64List _toneTable(Uint32List argb, Look look) {
   final lo = _percentile(histogram, argb.length, 0.01);
   final hi = _percentile(histogram, argb.length, 0.99);
   final stretch = hi - lo >= _minLevelSpan;
+  final low = max(0, hi - max(hi - lo, _minStretchSpan));
 
   for (var c = 0; c < 256; c++) {
-    final level = stretch ? _clamp((c - lo) * 255 / (hi - lo)) : c.toDouble();
+    final level = stretch ? _clamp((c - low) * 255 / (hi - low)) : c.toDouble();
     table[c] = _clamp(255.0 * pow(level / 255, _gamma));
   }
   return table;
