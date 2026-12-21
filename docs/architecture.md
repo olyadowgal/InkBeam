@@ -1,8 +1,6 @@
 # Architecture
 
-> **Status:** this describes the Flutter app InkBeam is moving to. The code in the repository today is still the Kotlin app.
-
-InkBeam puts a photo on a battery-free NFC e-ink device. It is fully offline: no account, no backend, no network permission in release builds, no flavors, no dart-defines.
+InkBeam puts a photo on a battery-free NFC e-paper device. It is fully offline: no account, no backend, no network permission in release builds, no flavors, no dart-defines.
 
 ## Decisions
 
@@ -12,7 +10,6 @@ InkBeam puts a photo on a battery-free NFC e-ink device. It is fully offline: no
 | State | Cubit with SideEffects |
 | Devices | One driver per device family; a 400x400 four-colour display is the first |
 | Platforms | Android first. iOS later, not yet proven to work with the display |
-| Scope of the migration | Same features as the Kotlin app, nothing new |
 | Application id | `io.github.olyadowgal.inkbeam` |
 
 Rejected: a third-party NFC plugin (we need exact control of tag rediscovery), and Flutter screens over the Kotlin protocol (it would have to be rewritten in Swift).

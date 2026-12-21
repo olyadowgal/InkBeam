@@ -1,8 +1,8 @@
 # InkBeam
 
-Put a photo on a battery-free NFC e-ink device from your phone. No account, no network.
+Put a photo on a battery-free NFC e-paper device from your phone. No account, no network.
 
-Supported: four-colour display (400x400, four colours). InkBeam is unofficial and not affiliated with the vendor.
+Supported: 400x400 four-colour NFC e-paper displays. InkBeam is an unofficial project, not affiliated with any display maker.
 
 ## Documentation
 
@@ -15,12 +15,18 @@ Supported: four-colour display (400x400, four colours). InkBeam is unofficial an
 | [Flutter ↔ Native Bridge](docs/flutter-native-bridge.md) | NFC channels |
 | [Coding Style](docs/ai-instructions.md) | Rules for people and AI assistants |
 
-## Current App (Kotlin, before the Flutter migration)
+## Status
 
-Install, with the phone connected and USB debugging on:
+The Android app builds and its tests pass, but this version has not yet been tried on hardware. There is no iOS version yet.
 
-    JAVA_HOME=$(/usr/libexec/java_home -v 17) ./gradlew installDebug
+## Run
 
-1. Choose a photo; drag and pinch to crop.
-2. Hold the display against the back of the phone. If it says "No answer yet", keep holding and slide it slightly.
-3. Keep holding until "Done" (about 30 seconds).
+With an NFC phone connected and USB debugging on:
+
+```bash
+flutter run --release
+```
+
+## License
+
+[MIT](LICENSE)

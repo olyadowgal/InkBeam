@@ -1,5 +1,5 @@
 name: inkbeam
-description: Put a photo on a battery-free NFC e-ink device.
+description: Put a photo on a battery-free NFC e-paper device.
 publish_to: 'none'
 version: 1.0.0+1
 

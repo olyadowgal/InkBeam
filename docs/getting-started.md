@@ -1,7 +1,5 @@
 # Getting Started
 
-> **Status:** the Flutter project has not been created yet. To run today's Kotlin app, see the [README](../README.md).
-
 ## Prerequisites
 
 | Tool | Version |
@@ -13,15 +11,7 @@
 
 Run `flutter doctor` and fix what it reports.
 
-## Project Creation (once)
-
-```bash
-flutter create --org io.github.olyadowgal --project-name inkbeam --platforms android .
-```
-
-| Dependencies | Dev dependencies |
-|---|---|
-| `flutter_bloc`, `equatable`, `image_picker`, `shared_preferences` | `flutter_test`, `flutter_lints`, `bloc_test`, `mocktail` |
+## Project Configuration
 
 `analysis_options.yaml`:
 
