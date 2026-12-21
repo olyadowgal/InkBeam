@@ -6,6 +6,15 @@ abstract final class _Strings {
   static const sendTestPattern = 'Send test pattern';
   static const photoError = 'Could not open that photo';
   static const noPhotoPicker = 'No app on this phone can choose photos';
+  static const brightness = 'Brightness';
+  static const contrast = 'Contrast';
+
+  static String look(Look look) => switch (look) {
+    Look.auto => 'Auto',
+    Look.original => 'Original',
+    Look.vivid => 'Vivid',
+    Look.blackAndWhite => 'B&W',
+  };
 
   static String status(UploadState state) => switch (state.status) {
     UploadStatus.noNfc => 'This phone has no NFC',

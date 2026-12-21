@@ -1,6 +1,9 @@
 // mocktail needs closures in when() and verify(), even where a tear-off would do.
 // ignore_for_file: unnecessary_lambdas
 
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -11,10 +14,12 @@ import 'package:inkbeam/data/photo_repository.dart';
 import 'package:inkbeam/data/settings_repository.dart';
 import 'package:inkbeam/domain/devices/eink_driver.dart';
 import 'package:inkbeam/domain/models/captured_photo.dart';
+import 'package:inkbeam/domain/models/look.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
 import 'package:inkbeam/features/upload/cubit/upload_cubit.dart';
 import 'package:inkbeam/features/upload/view/upload_page.dart';
 import 'package:inkbeam/features/upload/view/upload_view.dart';
+import 'package:inkbeam/features/upload/widgets/crop_view.dart';
 import 'package:inkbeam/router.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -54,7 +59,11 @@ void main() {
   late _MockPhotos photos;
   late _MockSettings settings;
 
-  setUpAll(() => registerFallbackValue(_photo));
+  setUpAll(() {
+    registerFallbackValue(_photo);
+    registerFallbackValue(_size);
+    registerFallbackValue(Uint32List(0));
+  });
 
   setUp(() {
     cubit = _MockCubit();
@@ -62,6 +71,7 @@ void main() {
     when(() => cubit.onChoosePhotoTapped()).thenAnswer((_) async {});
     when(() => cubit.onCameraOpened()).thenReturn(true);
     when(() => cubit.onCameraClosed(any())).thenAnswer((_) async {});
+    when(() => cubit.onFramed(any(), any())).thenAnswer((_) async {});
   });
 
   setUp(() {
@@ -215,6 +225,149 @@ void main() {
       await tester.pump();
 
       expect(find.text('No app on this phone can choose photos'), findsOneWidget);
+    });
+
+    group('filters', () {
+      const looks = {
+        Look.auto: 'Auto',
+        Look.original: 'Original',
+        Look.vivid: 'Vivid',
+        Look.blackAndWhite: 'B&W',
+      };
+
+      ChoiceChip chip(WidgetTester tester, String label) =>
+          tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+      Finder slider(int index) => find.byType(Slider).at(index);
+
+      /// A state with a photo, which enables the controls.
+      Future<UploadState> withPhoto(
+        WidgetTester tester, {
+        Look look = Look.auto,
+        int brightness = 0,
+        int contrast = 0,
+      }) async {
+        final photo = await tester.runAsync(() => createTestImage(width: 4, height: 4));
+        return UploadState(size: _size, photo: photo, look: look, brightness: brightness, contrast: contrast);
+      }
+
+      testWidgets('selects the current look and sets the sliders', (tester) async {
+        await pumpState(tester, await withPhoto(tester, look: Look.vivid, brightness: -40, contrast: 70));
+
+        for (final MapEntry(:key, :value) in looks.entries) {
+          expect(chip(tester, value).selected, key == Look.vivid, reason: value);
+        }
+        expect(tester.widget<Slider>(slider(0)).value, -40);
+        expect(tester.widget<Slider>(slider(1)).value, 70);
+        expect(find.text('Brightness'), findsOneWidget);
+        expect(find.text('Contrast'), findsOneWidget);
+      });
+
+      for (final MapEntry(:key, :value) in looks.entries) {
+        testWidgets('asks for the look `${key.name}`', (tester) async {
+          await pumpState(tester, await withPhoto(tester, look: key == Look.auto ? Look.vivid : Look.auto));
+          await tester.tap(find.text(value));
+
+          verify(() => cubit.onLookSelected(key)).called(1);
+        });
+      }
+
+      for (final (index, name) in const [(0, 'brightness'), (1, 'contrast')]) {
+        testWidgets('reports a drag of the $name slider from start to release', (tester) async {
+          await pumpState(tester, await withPhoto(tester));
+          final gesture = await tester.startGesture(tester.getCenter(slider(index)));
+          await gesture.moveBy(const Offset(40, 0));
+          await gesture.moveBy(const Offset(40, 0));
+
+          verify(() => cubit.onSliderStarted()).called(1);
+          verifyNever(() => cubit.onSliderReleased());
+
+          await gesture.up();
+          await tester.pumpAndSettle();
+
+          final values = verify(
+            () => index == 0 ? cubit.onBrightnessChanged(captureAny()) : cubit.onContrastChanged(captureAny()),
+          ).captured;
+          expect(values.last, isPositive);
+          verify(() => cubit.onSliderReleased()).called(1);
+        });
+      }
+
+      testWidgets('releases a tapped slider', (tester) async {
+        await pumpState(tester, await withPhoto(tester));
+        await tester.tap(slider(0));
+        await tester.pumpAndSettle();
+
+        verify(() => cubit.onSliderStarted()).called(1);
+        verify(() => cubit.onSliderReleased()).called(1);
+      });
+
+      testWidgets('releases a cancelled drag', (tester) async {
+        await pumpState(tester, await withPhoto(tester));
+        final gesture = await tester.startGesture(tester.getCenter(slider(0)));
+        await gesture.moveBy(const Offset(40, 0));
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+
+        verify(() => cubit.onSliderStarted()).called(1);
+        verify(() => cubit.onSliderReleased()).called(1);
+      });
+
+      testWidgets('releases a slider disabled mid-drag, once', (tester) async {
+        final enabled = await withPhoto(tester);
+        final states = StreamController<UploadState>();
+        addTearDown(states.close);
+        whenListen(cubit, states.stream, initialState: enabled);
+        await pumpView(tester, cubit);
+        final gesture = await tester.startGesture(tester.getCenter(slider(0)));
+        await gesture.moveBy(const Offset(40, 0));
+
+        states.add(const UploadState(size: _size));
+        await tester.pump();
+        await tester.pump();
+
+        verify(() => cubit.onSliderReleased()).called(1);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        verifyNever(() => cubit.onSliderReleased());
+      });
+
+      testWidgets('releases a slider removed mid-drag', (tester) async {
+        await pumpState(tester, await withPhoto(tester));
+        final gesture = await tester.startGesture(tester.getCenter(slider(0)));
+        await gesture.moveBy(const Offset(40, 0));
+
+        await tester.pumpWidget(const SizedBox());
+
+        verify(() => cubit.onSliderReleased()).called(1);
+        await gesture.up();
+      });
+
+      testWidgets('are disabled without a photo', (tester) async {
+        await pumpState(tester, const UploadState(size: _size));
+
+        for (final label in looks.values) {
+          expect(chip(tester, label).onSelected, isNull, reason: label);
+        }
+        expect(tester.widgetList<Slider>(find.byType(Slider)).map((s) => s.onChanged), [null, null]);
+      });
+
+      for (final status in [UploadStatus.ready, UploadStatus.noAnswer, UploadStatus.needPhoto]) {
+        testWidgets('fit a small screen with large text while `${status.name}`', (tester) async {
+          tester.view.physicalSize = const Size(360, 640);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          await pumpState(tester, (await withPhoto(tester)).copyWith(status: status));
+
+          expect(tester.takeException(), isNull);
+          expect(tester.getSize(find.byType(CropView)).height, greaterThan(100));
+        });
+      }
     });
   });
 

@@ -4,6 +4,8 @@ Put a photo on a battery-free NFC e-paper device from your phone. No account, no
 
 Choose a photo and crop it, or take one in the app and send it as framed.
 
+Pick a look (Auto, Original, Vivid or B&W) and adjust the brightness and contrast sliders; the preview shows what will be sent.
+
 Supported: 400x400 four-colour NFC e-paper displays. InkBeam is an unofficial project, not affiliated with any display maker.
 
 ## Documentation

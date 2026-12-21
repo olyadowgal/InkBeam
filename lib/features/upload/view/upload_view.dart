@@ -6,12 +6,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkbeam/arch/bloc_side_effect_handler.dart';
 import 'package:inkbeam/domain/models/captured_photo.dart';
+import 'package:inkbeam/domain/models/look.dart';
 import 'package:inkbeam/router.dart';
 
 import '../cubit/upload_cubit.dart';
 import '../widgets/crop_view.dart';
 
 part '../resources/upload_strings.dart';
+part '../widgets/filter_controls.dart';
+part '../widgets/filter_slider.dart';
 
 class UploadView extends StatelessWidget {
   const UploadView({super.key});
@@ -60,6 +63,14 @@ class UploadView extends StatelessWidget {
                       onFramingStarted: cubit.onFramingStarted,
                       onFramed: (argb, size) => unawaited(cubit.onFramed(argb, size)),
                     ),
+                  ),
+                  _FilterControls(
+                    state: state,
+                    onLookSelected: cubit.onLookSelected,
+                    onSliderStarted: cubit.onSliderStarted,
+                    onBrightnessChanged: cubit.onBrightnessChanged,
+                    onContrastChanged: cubit.onContrastChanged,
+                    onSliderReleased: cubit.onSliderReleased,
                   ),
                   const SizedBox(height: 8),
                   SelectableText(_Strings.status(state), textAlign: TextAlign.center),

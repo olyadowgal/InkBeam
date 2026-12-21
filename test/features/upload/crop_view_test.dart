@@ -199,4 +199,59 @@ void main() {
       paints..drawImageRect(source: const Rect.fromLTWH(0, 0, 2, 2), destination: const Rect.fromLTWH(0, 0, 200, 200)),
     );
   });
+
+  group('keeping the last preview on screen', () {
+    const size = ScreenSize(2, 2);
+
+    PaintPattern draws(double width, double height) =>
+        paints..drawImageRect(source: Rect.fromLTWH(0, 0, width, height));
+
+    final painted = find.descendant(of: find.byType(CropView), matching: find.byType(CustomPaint));
+
+    Future<ui.Image> pumpPreview(WidgetTester tester) async {
+      final photo = await _photo(tester);
+      await pump(tester, photo: photo, size: size);
+      await _render(tester);
+      await pump(tester, photo: photo, size: size, preview: List.filled(4, InkColor.yellow));
+      await _render(tester);
+      return photo;
+    }
+
+    testWidgets('keeps it while a new one is rendered, and frames nothing again', (tester) async {
+      final photo = await pumpPreview(tester);
+      await pump(tester, photo: photo, size: size);
+      await _render(tester);
+
+      expect(painted, draws(2, 2));
+      expect(framed, hasLength(1));
+    });
+
+    testWidgets('drops it for a new photo', (tester) async {
+      await pumpPreview(tester);
+      await pump(tester, photo: await _photo(tester), size: size);
+      await _render(tester);
+
+      expect(painted, draws(200, 100));
+    });
+
+    testWidgets('drops it for a new screen size', (tester) async {
+      final photo = await pumpPreview(tester);
+      await pump(tester, photo: photo, size: const ScreenSize(4, 4));
+      await _render(tester);
+
+      expect(painted, draws(200, 100));
+    });
+
+    testWidgets('drops it when a finger starts reframing', (tester) async {
+      final photo = await pumpPreview(tester);
+      final gesture = await tester.startGesture(tester.getCenter(find.byType(CropView)));
+      await pump(tester, photo: photo, size: size);
+      await _render(tester);
+
+      expect(painted, draws(200, 100));
+
+      await gesture.up();
+      await _render(tester);
+    });
+  });
 }

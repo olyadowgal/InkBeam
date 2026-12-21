@@ -9,7 +9,8 @@ import 'package:inkbeam/domain/models/screen_size.dart';
 import 'crop_transform.dart';
 
 /// A window with the screen's aspect ratio. Drag and pinch to frame the photo; [onFramed] fires when the
-/// framing settles, and [preview] is drawn in place of the photo.
+/// framing settles, and [preview] is drawn in place of the photo. When [preview] becomes null for the same photo,
+/// size and framing, the last one stays on screen until the next arrives.
 class CropView extends StatefulWidget {
   const CropView({
     required this.size,
@@ -41,6 +42,9 @@ class _CropViewState extends State<CropView> {
   /// Null until laid out, and again whenever the photo or the screen size changes.
   CropTransform? _transform;
   ui.Image? _previewImage;
+
+  /// Bumped whenever a preview still being decoded goes stale.
+  int _decoding = 0;
   double _lastScale = 1;
 
   /// Bumped whenever a frame still being rendered goes stale.
@@ -58,6 +62,7 @@ class _CropViewState extends State<CropView> {
     if (widget.photo != oldWidget.photo || widget.size != oldWidget.size) {
       _generation++;
       _transform = null;
+      _dropPreviewImage();
     }
     if (!identical(widget.preview, oldWidget.preview)) _decodePreview();
   }
@@ -117,6 +122,7 @@ class _CropViewState extends State<CropView> {
     _pointers.add(event.pointer);
     if (!starting) return;
     _generation++;
+    setState(_dropPreviewImage);
     widget.onFramingStarted();
   }
 
@@ -160,9 +166,13 @@ class _CropViewState extends State<CropView> {
     widget.onFramed(_toArgb(data), size);
   }
 
-  void _decodePreview() {
+  void _dropPreviewImage() {
+    _decoding++;
     _previewImage?.dispose();
     _previewImage = null;
+  }
+
+  void _decodePreview() {
     final preview = widget.preview;
     final ScreenSize(:width, :height) = widget.size;
     if (preview == null || preview.length != width * height) return;
@@ -174,12 +184,16 @@ class _CropViewState extends State<CropView> {
       rgba[i * 4 + 2] = argb & 0xFF;
       rgba[i * 4 + 3] = argb >> 24 & 0xFF;
     }
+    final decoding = ++_decoding;
     ui.decodeImageFromPixels(rgba, width, height, ui.PixelFormat.rgba8888, (image) {
-      if (!mounted || !identical(preview, widget.preview)) {
+      if (!mounted || decoding != _decoding || !identical(preview, widget.preview)) {
         image.dispose();
         return;
       }
-      setState(() => _previewImage = image);
+      setState(() {
+        _previewImage?.dispose();
+        _previewImage = image;
+      });
     });
   }
 }
