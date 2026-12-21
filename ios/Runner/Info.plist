@@ -66,6 +66,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>InkBeam uses the camera to take a photo for your e-paper device.</string>
 	<key>NFCReaderUsageDescription</key>
 	<string>InkBeam uses NFC to send your photo to an e-paper device.</string>
 	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
