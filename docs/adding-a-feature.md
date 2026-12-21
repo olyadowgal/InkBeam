@@ -47,5 +47,5 @@ final class AboutState extends Equatable
 4. **Cubit:** dependencies through the constructor, public methods `onSomethingHappened`.
 5. **Page:** a `BlocProvider` around the view.
 6. **View:** `BlocSideEffectHandler` + `BlocBuilder`; strings from `_Strings`; colours and text styles from the Theme.
-7. **Route:** add it to `lib/router.dart` (create it with `go_router` for the second screen).
+7. **Route:** add it to `lib/router.dart`.
 8. **Tests:** written first, under `test/` mirroring `lib/`. Cubits with `bloc_test` and `mocktail`.

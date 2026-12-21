@@ -37,9 +37,9 @@ class CameraRepository {
       await controller.initialize();
       await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
       await _turnFlashOff(controller);
-    } on CameraException catch (e) {
+    } on Object catch (e) {
       await _dispose(controller);
-      if (e.code.startsWith(_deniedPrefix)) throw const CameraDeniedException();
+      if (e is CameraException && e.code.startsWith(_deniedPrefix)) throw const CameraDeniedException();
       rethrow;
     }
     _controller = controller;

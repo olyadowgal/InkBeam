@@ -5,14 +5,17 @@ import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkbeam/data/nfc/nfc_service.dart';
 import 'package:inkbeam/data/photo_repository.dart';
 import 'package:inkbeam/data/settings_repository.dart';
 import 'package:inkbeam/domain/devices/eink_driver.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/screen_size.dart';
 import 'package:inkbeam/features/upload/cubit/upload_cubit.dart';
 import 'package:inkbeam/features/upload/view/upload_page.dart';
 import 'package:inkbeam/features/upload/view/upload_view.dart';
+import 'package:inkbeam/router.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockCubit extends MockCubit<UploadState> implements UploadCubit {}
@@ -26,6 +29,7 @@ class _MockPhotos extends Mock implements PhotoRepository {}
 class _MockSettings extends Mock implements SettingsRepository {}
 
 const _size = ScreenSize(400, 300);
+const _photo = CapturedPhoto('shot.jpg', mirrored: false);
 
 const _messages = {
   UploadStatus.noNfc: 'This phone has no NFC',
@@ -50,10 +54,14 @@ void main() {
   late _MockPhotos photos;
   late _MockSettings settings;
 
+  setUpAll(() => registerFallbackValue(_photo));
+
   setUp(() {
     cubit = _MockCubit();
     when(() => cubit.isClosed).thenReturn(false);
     when(() => cubit.onChoosePhotoTapped()).thenAnswer((_) async {});
+    when(() => cubit.onCameraOpened()).thenReturn(true);
+    when(() => cubit.onCameraClosed(any())).thenAnswer((_) async {});
   });
 
   setUp(() {
@@ -84,6 +92,25 @@ void main() {
   }
 
   UploadCubit realCubit() => UploadCubit(nfc: nfc, driver: _MockDriver(), photos: photos, settings: settings);
+
+  /// The view over a stand-in for the camera screen, which pops [_photo] from its button.
+  Future<void> pumpWithCameraRoute(WidgetTester tester) {
+    whenListen(cubit, const Stream<UploadState>.empty(), initialState: const UploadState(size: _size));
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: Routes.upload,
+          builder: (_, _) => BlocProvider<UploadCubit>.value(value: cubit, child: const UploadView()),
+        ),
+        GoRoute(
+          path: Routes.camera,
+          builder: (context, _) => TextButton(onPressed: () => context.pop(_photo), child: const Text('shoot')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    return tester.pumpWidget(MaterialApp.router(routerConfig: router));
+  }
 
   double? progress(WidgetTester tester) =>
       tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value;
@@ -117,6 +144,48 @@ void main() {
       await tester.tap(find.text('Choose photo'));
 
       verify(() => cubit.onChoosePhotoTapped()).called(1);
+    });
+
+    testWidgets('opens the camera and passes the shot to the cubit', (tester) async {
+      await pumpWithCameraRoute(tester);
+      await tester.tap(find.text('Take photo'));
+      await tester.pumpAndSettle();
+      verifyNever(() => cubit.onCameraClosed(any()));
+
+      await tester.tap(find.text('shoot'));
+      await tester.pumpAndSettle();
+
+      verify(() => cubit.onCameraClosed(_photo)).called(1);
+    });
+
+    testWidgets('tells the cubit when the camera is left with system back', (tester) async {
+      await pumpWithCameraRoute(tester);
+      await tester.tap(find.text('Take photo'));
+      await tester.pumpAndSettle();
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      verify(() => cubit.onCameraClosed(null)).called(1);
+    });
+
+    testWidgets('does not open the camera while the cubit refuses', (tester) async {
+      when(() => cubit.onCameraOpened()).thenReturn(false);
+      await pumpWithCameraRoute(tester);
+      await tester.tap(find.text('Take photo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('shoot'), findsNothing);
+      verifyNever(() => cubit.onCameraClosed(any()));
+    });
+
+    testWidgets('tells the cubit when the camera cannot be opened', (tester) async {
+      await pumpState(tester, const UploadState(size: _size));
+      // There is no router to push onto here.
+      await tester.tap(find.text('Take photo'));
+      await tester.pump();
+
+      verify(() => cubit.onCameraClosed(null)).called(1);
     });
 
     testWidgets('offers the test pattern in debug builds', (tester) async {

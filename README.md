@@ -2,6 +2,8 @@
 
 Put a photo on a battery-free NFC e-paper device from your phone. No account, no network.
 
+Choose a photo and crop it, or take one in the app and send it as framed.
+
 Supported: 400x400 four-colour NFC e-paper displays. InkBeam is an unofficial project, not affiliated with any display maker.
 
 ## Documentation
@@ -17,7 +19,7 @@ Supported: 400x400 four-colour NFC e-paper displays. InkBeam is an unofficial pr
 
 ## Status
 
-The Android app has been tested on a Pixel 8 with a 400x400 four-colour display. The iOS app builds and launches, but NFC there needs a paid Apple Developer account and is untested ([details](docs/flutter-native-bridge.md#ios)).
+The Android app has been tested on a Pixel 8 with a 400x400 four-colour display. The iOS app builds and launches, but NFC there needs a paid Apple Developer account and is untested ([details](docs/flutter-native-bridge.md#ios)). The in-app camera has not been run on an iOS device, so capture there, including mirroring of front-camera shots, is untested.
 
 ## Run
 

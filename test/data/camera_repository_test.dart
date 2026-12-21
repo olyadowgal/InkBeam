@@ -96,6 +96,14 @@ void main() {
         });
       }
 
+      test('releases the half-made camera after any failure', () async {
+        when(() => platform.lockCaptureOrientation(any(), any())).thenThrow(StateError('broken'));
+
+        await expectLater(repository.open(front: false), throwsStateError);
+
+        expect(log, ['create b', 'dispose 1']);
+      });
+
       test('throws `NoCameraException` when there is no such lens', () async {
         when(() => platform.availableCameras()).thenAnswer((_) async => [_back]);
 

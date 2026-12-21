@@ -2,6 +2,7 @@ part of '../view/upload_view.dart';
 
 abstract final class _Strings {
   static const choosePhoto = 'Choose photo';
+  static const takePhoto = 'Take photo';
   static const sendTestPattern = 'Send test pattern';
   static const photoError = 'Could not open that photo';
   static const noPhotoPicker = 'No app on this phone can choose photos';

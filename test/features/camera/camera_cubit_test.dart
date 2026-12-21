@@ -276,6 +276,56 @@ void main() {
       });
     });
 
+    group('`onAppResumed` around a shot', () {
+      late Completer<String> shot;
+      late Future<void> tapped;
+
+      setUp(() async {
+        shot = Completer<String>();
+        when(() => camera.takePhoto()).thenAnswer((_) => shot.future);
+        await cubit.onStarted();
+        tapped = cubit.onShutterTapped();
+        cubit.onAppPaused();
+      });
+
+      test('does not reopen once the shot arrived while hidden', () async {
+        shot.complete('shot.jpg');
+        await tapped;
+
+        await cubit.onAppResumed();
+
+        verify(() => camera.open(front: any(named: 'front'))).called(1);
+      });
+
+      test('does not reopen while the shot is still on its way', () async {
+        await cubit.onAppResumed();
+        shot.complete('shot.jpg');
+        await tapped;
+
+        expect(taken(), hasLength(1));
+        verify(() => camera.open(front: any(named: 'front'))).called(1);
+      });
+
+      test('reopens when the shot fails after the resume', () async {
+        await cubit.onAppResumed();
+        shot.completeError(StateError('broken'));
+        await tapped;
+
+        expect(cubit.state.status, CameraStatus.ready);
+        verify(() => camera.open(front: false)).called(2);
+      });
+
+      test('reopens on resume when the shot failed while hidden', () async {
+        shot.completeError(StateError('broken'));
+        await tapped;
+
+        await cubit.onAppResumed();
+
+        expect(cubit.state.status, CameraStatus.ready);
+        verify(() => camera.open(front: false)).called(2);
+      });
+    });
+
     group('`close`', () {
       test('closes the camera, also while it is opening', () async {
         final open = holdOpen();

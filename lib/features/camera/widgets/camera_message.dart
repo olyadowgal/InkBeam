@@ -1,9 +1,9 @@
 part of '../view/camera_view.dart';
 
 class _Message extends StatelessWidget {
-  const _Message(this.text);
-
   final String text;
+
+  const _Message(this.text);
 
   @override
   Widget build(BuildContext context) => Center(

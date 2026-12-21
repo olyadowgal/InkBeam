@@ -9,29 +9,32 @@ InkBeam puts a photo on a battery-free NFC e-paper device. It is fully offline: 
 | NFC | Our own small platform bridge; protocol and image processing in Dart |
 | State | Cubit with SideEffects |
 | Devices | One driver per device family; a 400x400 four-colour display is the first |
-| Platforms | Android first. iOS experimental, not yet proven to work with the display |
+| Platforms | Android first. iOS experimental, not yet proven to work with the display; its camera, including front mirroring, is untested on a device |
+| Camera | An in-app screen with the `camera` package, so the viewfinder is square and the app stays in front |
 | Application id | `io.github.olyadowgal.inkbeam` |
 
 Rejected: a third-party NFC plugin (we need exact control of tag rediscovery), and Flutter screens over the Kotlin protocol (it would have to be rewritten in Swift).
 
 ## Entry Point
 
-`lib/main.dart` creates the shared services, provides them with `RepositoryProvider`, and runs `MaterialApp`. There is one screen, so there is no router yet. Add `go_router` (`lib/router.dart`) with the second screen.
+`lib/main.dart` creates the shared services, provides them with `RepositoryProvider`, and runs `MaterialApp.router`. `lib/router.dart` holds the `go_router` routes: `/` (upload) and `/camera`. The camera screen pops with the shot, or with nothing.
 
 ## Folder Structure
 
 ```
 lib/
 ├── main.dart
+├── router.dart
 ├── app_theme.dart
 ├── features/
+│   ├── camera/             # Viewfinder screen, takes one photo
 │   └── upload/
 │       ├── cubit/          # UploadCubit + State + SideEffect
 │       ├── resources/      # UploadStrings
 │       ├── view/           # UploadPage (provides Cubit) + UploadView (UI)
 │       └── widgets/        # Crop view and other private widgets
 ├── domain/                 # Pure Dart, no Flutter imports
-│   ├── models/             # DeviceInfo, InkColor, ScreenSize
+│   ├── models/             # CapturedPhoto, DeviceInfo, InkColor, ScreenSize
 │   ├── imaging/            # Dithering, crop math, test pattern
 │   └── devices/
 │       ├── eink_driver.dart     # Driver interface
@@ -39,6 +42,7 @@ lib/
 │       └── quad_color/          # QuadColorDriver, protocol, chunker, pixel packer
 ├── data/
 │   ├── nfc/                # Dart side of the platform bridge
+│   ├── camera_repository.dart   # Open, preview, capture
 │   ├── photo_repository.dart    # Pick, decode, downscale
 │   └── settings_repository.dart # Last seen screen size
 └── arch/                   # SideEffect plumbing
@@ -47,8 +51,8 @@ lib/
 ## Layers
 
 ```
-View  →  UploadCubit  →  repositories / NfcService  →  platform
-                      →  EinkDriver (domain)  →  TagConnection
+View  →  Cubit  →  repositories / NfcService  →  platform
+               →  EinkDriver (domain)  →  TagConnection
 ```
 
 `domain/` depends on nothing outside itself. `data/nfc/` implements `TagConnection`. Tests drive the protocol with a fake `TagConnection`, with no phone.
@@ -94,6 +98,8 @@ Learned on real hardware.
 - After a success, ignore rediscovery for 8 seconds.
 - Keep the screen on while sending; ask the user to keep holding during the screen refresh.
 - React to NFC being switched on or off while the app is open.
+- Ignore tags while the camera is open, and tell `UploadCubit` it closed on every way out.
+- Release the camera while the app is hidden.
 
 ## Naming
 

@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkbeam/arch/bloc_side_effect_handler.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
+import 'package:inkbeam/router.dart';
 
 import '../cubit/upload_cubit.dart';
 import '../widgets/crop_view.dart';
@@ -34,9 +37,19 @@ class UploadView extends StatelessWidget {
               final cubit = context.read<UploadCubit>();
               return Column(
                 children: [
-                  FilledButton(
-                    onPressed: () => unawaited(cubit.onChoosePhotoTapped()),
-                    child: const Text(_Strings.choosePhoto),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: () => unawaited(cubit.onChoosePhotoTapped()),
+                        child: const Text(_Strings.choosePhoto),
+                      ),
+                      FilledButton(
+                        onPressed: () => unawaited(_takePhoto(context)),
+                        child: const Text(_Strings.takePhoto),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   Expanded(
@@ -68,4 +81,19 @@ class UploadView extends StatelessWidget {
       ),
     ),
   );
+
+  /// The cubit hears of the camera closing however it is left, even if it never opened; otherwise it would
+  /// keep ignoring tags.
+  Future<void> _takePhoto(BuildContext context) async {
+    final cubit = context.read<UploadCubit>();
+    if (!cubit.onCameraOpened()) return;
+    CapturedPhoto? photo;
+    try {
+      photo = await context.push<CapturedPhoto>(Routes.camera);
+    } on Object catch (e) {
+      debugPrint('Could not open the camera screen: $e');
+    } finally {
+      await cubit.onCameraClosed(photo);
+    }
+  }
 }

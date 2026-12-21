@@ -45,8 +45,7 @@ class CameraCubit extends Cubit<CameraState> {
       }
     } on Object catch (e) {
       debugPrint('Could not take the photo: $e');
-      // Anything but capturing means the camera has been reopened meanwhile.
-      if (isClosed || state.status != CameraStatus.capturing) return;
+      if (isClosed) return;
       if (_paused) {
         _update((s) => s.copyWith(status: CameraStatus.starting));
       } else {
@@ -74,6 +73,8 @@ class CameraCubit extends Cubit<CameraState> {
       _deniedWhilePaused = false;
       return;
     }
+    // A shot taken closes the screen, and one still on its way reopens the camera itself if it fails.
+    if (state.status == CameraStatus.capturing) return;
     await _open();
   }
 
