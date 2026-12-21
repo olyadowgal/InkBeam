@@ -32,5 +32,6 @@ abstract final class _Strings {
       'Unexpected screen size ${state.rejectedSize?.width} x ${state.rejectedSize?.height}',
     UploadStatus.needPhoto => 'Found a display (${state.size.width} x ${state.size.height}). Choose a photo, then tap.',
     UploadStatus.sizeChanged => 'Screen is ${state.size.width} x ${state.size.height}. Check the crop and tap again.',
+    UploadStatus.preparing => 'Still preparing the picture. Tap again.',
   };
 }

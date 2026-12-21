@@ -599,8 +599,11 @@ void main() {
       await cubit.close();
     });
 
-    test('a tap while a setting is being applied gives `needPhoto`', () async {
-      final cubit = await framed();
+    test('a tap while a setting is being applied gives `preparing`', () async {
+      when(() => photos.pick()).thenAnswer((_) async => _MockImage());
+      final cubit = build();
+      await cubit.onChoosePhotoTapped();
+      await cubit.onFramed(argb, _size);
       await cubit.onScreenOpened();
       cubit.onLookSelected(Look.blackAndWhite);
       // The probe answers at once, before the rendering isolate can.
@@ -608,7 +611,7 @@ void main() {
       final attempt = await cubit.stream.firstWhere(
         (s) => s.status != UploadStatus.reading && s.status != UploadStatus.ready,
       );
-      expect(attempt.status, UploadStatus.needPhoto);
+      expect(attempt.status, UploadStatus.preparing);
       verifyNothingSent();
       await rendered(cubit);
       await cubit.close();
@@ -924,7 +927,33 @@ void main() {
       });
     });
 
+    final waiting = <String, void Function(UploadCubit cubit)>{
+      'a slider is held': (cubit) => cubit.onSliderStarted(),
+      'the photo is reframed': (cubit) => cubit.onFramingStarted(),
+    };
+    for (final MapEntry(key: name, value: arrange) in waiting.entries) {
+      test('a tap while $name gives `preparing`, nothing sent', () async {
+        final cubit = build()..emit(UploadState(size: _size, photo: _MockImage(), preview: _preview));
+        await cubit.onScreenOpened();
+        arrange(cubit);
+        await discover(tag);
+        expect(cubit.state.status, UploadStatus.preparing);
+        verifyNothingSent();
+        await cubit.close();
+      });
+    }
+
     const bigger = ScreenSize(3, 2);
+
+    test('device size differs while the photo is being reframed: `sizeChanged`, nothing sent', () async {
+      when(() => driver.probe(any())).thenAnswer((_) async => _info(bigger));
+      final cubit = build()..emit(UploadState(size: _size, photo: _MockImage()));
+      await cubit.onScreenOpened();
+      await discover(tag);
+      expect(cubit.state.status, UploadStatus.sizeChanged);
+      verifyNothingSent();
+      await cubit.close();
+    });
 
     blocTest<UploadCubit, UploadState>(
       'device size differs: saves and shows the new size, clears the preview, `sizeChanged`',

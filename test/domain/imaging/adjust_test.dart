@@ -73,6 +73,15 @@ void main() {
       expect(output.last, _grey(255));
     });
 
+    test('keeps a dark noisy image dark under `Look.auto`', () {
+      final input = Uint32List.fromList([for (var v = 0; v <= 40; v++) _grey(v)]);
+
+      final output = adjust(input, look: Look.auto);
+
+      expect(output.first, _grey(0));
+      expect(_channels(output.last).first, lessThan(150));
+    });
+
     test('ignores outliers beyond the 1st and 99th percentiles', () {
       final input = Uint32List.fromList([
         _grey(0),

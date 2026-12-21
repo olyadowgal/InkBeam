@@ -35,7 +35,7 @@ lib/
 │       └── widgets/        # Crop view and other private widgets
 ├── domain/                 # Pure Dart, no Flutter imports
 │   ├── models/             # CapturedPhoto, DeviceInfo, InkColor, ScreenSize
-│   ├── imaging/            # Dithering, crop math, test pattern
+│   ├── imaging/            # Picture adjustments, dithering, crop math, test pattern
 │   └── devices/
 │       ├── eink_driver.dart     # Driver interface
 │       ├── tag_connection.dart  # transceive + timeout

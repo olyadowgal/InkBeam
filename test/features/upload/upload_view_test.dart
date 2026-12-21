@@ -51,6 +51,7 @@ const _messages = {
   UploadStatus.unexpectedSize: 'Unexpected screen size 900 x 20',
   UploadStatus.needPhoto: 'Found a display (400 x 300). Choose a photo, then tap.',
   UploadStatus.sizeChanged: 'Screen is 400 x 300. Check the crop and tap again.',
+  UploadStatus.preparing: 'Still preparing the picture. Tap again.',
 };
 
 void main() {

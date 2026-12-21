@@ -5,7 +5,8 @@ import 'package:inkbeam/domain/models/look.dart';
 
 const _minLevelSpan = 32;
 
-/// Narrower ranges are stretched as if this wide, so an unevenly lit blank page does not turn partly black.
+/// Narrower ranges are stretched as if this wide, so neither an unevenly lit blank page turns partly black nor a dark
+/// frame turns into bright noise.
 const _minStretchSpan = 96;
 const _gamma = 0.8;
 
@@ -57,10 +58,12 @@ Float64List _toneTable(Uint32List argb, Look look) {
   final lo = _percentile(histogram, argb.length, 0.01);
   final hi = _percentile(histogram, argb.length, 0.99);
   final stretch = hi - lo >= _minLevelSpan;
-  final low = max(0, hi - max(hi - lo, _minStretchSpan));
+  final span = max(hi - lo, _minStretchSpan);
+  // Not below zero, which would lift black to grey.
+  final low = max(0, hi - span);
 
   for (var c = 0; c < 256; c++) {
-    final level = stretch ? _clamp((c - low) * 255 / (hi - low)) : c.toDouble();
+    final level = stretch ? _clamp((c - low) * 255 / span) : c.toDouble();
     table[c] = _clamp(255.0 * pow(level / 255, _gamma));
   }
   return table;

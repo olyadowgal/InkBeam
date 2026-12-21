@@ -15,6 +15,7 @@ enum UploadStatus {
   unexpectedSize,
   needPhoto,
   sizeChanged,
+  preparing,
 }
 
 final class UploadState extends Equatable with WithSideEffects<UploadState, UploadSideEffect> {
