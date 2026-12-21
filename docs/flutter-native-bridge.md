@@ -1,6 +1,6 @@
 # Flutter ↔ Native Bridge
 
-> **Status:** implemented on Android, not yet tried on hardware.
+> **Status:** implemented and tested on Android (Pixel 8); experimental on iOS.
 
 The native side only finds tags and moves bytes. It knows nothing about any device protocol.
 
