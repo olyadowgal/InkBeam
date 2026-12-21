@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkbeam/data/photo_repository.dart';
+import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockPicker extends Mock implements ImagePicker {}
@@ -12,6 +14,17 @@ Future<Uint8List> _png(int width, int height) async {
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder).drawColor(const ui.Color(0xFF336699), ui.BlendMode.src);
   final image = await recorder.endRecording().toImage(width, height);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  return data!.buffer.asUint8List();
+}
+
+/// A 2x1 PNG, red on the left and blue on the right.
+Future<Uint8List> _redBluePng() async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder)
+    ..drawRect(const ui.Rect.fromLTWH(0, 0, 1, 1), ui.Paint()..color = const ui.Color(0xFFFF0000))
+    ..drawRect(const ui.Rect.fromLTWH(1, 0, 1, 1), ui.Paint()..color = const ui.Color(0xFF0000FF));
+  final image = await recorder.endRecording().toImage(2, 1);
   final data = await image.toByteData(format: ui.ImageByteFormat.png);
   return data!.buffer.asUint8List();
 }
@@ -85,6 +98,35 @@ void main() {
       final failure = PlatformException(code: 'no_valid_image_uri');
       when(() => picker.retrieveLostData()).thenAnswer((_) async => LostDataResponse(exception: failure));
       await expectLater(build().recoverLost(), throwsA(failure));
+    });
+  });
+
+  group('`load`', () {
+    const red = [255, 0, 0, 255];
+    const blue = [0, 0, 255, 255];
+
+    late Directory directory;
+
+    setUp(() => directory = Directory.systemTemp.createTempSync('captured_photo'));
+
+    tearDown(() => directory.deleteSync(recursive: true));
+
+    Future<List<int>> loadPixels({required bool mirrored}) async {
+      final file = File('${directory.path}/photo.png')..writeAsBytesSync(await _redBluePng());
+      final image = await build().load(CapturedPhoto(file.path, mirrored: mirrored));
+      expect((image.width, image.height), (2, 1));
+      final data = await image.toByteData();
+      return data!.buffer.asUint8List();
+    }
+
+    testWidgets('keeps the photo as captured when not mirrored', (tester) async {
+      final pixels = await tester.runAsync(() => loadPixels(mirrored: false));
+      expect(pixels, [...red, ...blue]);
+    });
+
+    testWidgets('flips a mirrored photo horizontally', (tester) async {
+      final pixels = await tester.runAsync(() => loadPixels(mirrored: true));
+      expect(pixels, [...blue, ...red]);
     });
   });
 }

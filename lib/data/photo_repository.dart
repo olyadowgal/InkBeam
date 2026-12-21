@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../domain/models/captured_photo.dart';
+
 /// No app on this phone can choose photos.
 class NoPhotoPickerException implements Exception {
   const NoPhotoPickerException();
@@ -18,7 +20,7 @@ class NoPhotoPickerException implements Exception {
   return (scale(width), scale(height));
 }
 
-/// Lets the user choose a photo and decodes it small enough to hold in memory.
+/// Gets a photo, chosen or captured, and decodes it small enough to hold in memory.
 class PhotoRepository {
   static const _maxSide = 2048;
 
@@ -51,6 +53,12 @@ class PhotoRepository {
     return file == null ? null : _decode(file);
   }
 
+  /// The captured photo, flipped horizontally when it is mirrored.
+  Future<ui.Image> load(CapturedPhoto photo) async {
+    final image = await _decode(XFile(photo.path));
+    return photo.mirrored ? _flip(image) : image;
+  }
+
   /// Decodes upright (the engine applies EXIF orientation) with the longer side at most [_maxSide].
   Future<ui.Image> _decode(XFile file) async {
     final buffer = await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes());
@@ -65,6 +73,22 @@ class PhotoRepository {
       return (await codec.getNextFrame()).image;
     } finally {
       codec.dispose();
+    }
+  }
+
+  /// A horizontally flipped copy of [image], which is disposed.
+  Future<ui.Image> _flip(ui.Image image) async {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder)
+      ..translate(image.width.toDouble(), 0)
+      ..scale(-1, 1)
+      ..drawImage(image, ui.Offset.zero, ui.Paint());
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(image.width, image.height);
+    } finally {
+      picture.dispose();
+      image.dispose();
     }
   }
 }
