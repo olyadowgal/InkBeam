@@ -17,7 +17,7 @@ Supported: 400x400 four-colour NFC e-paper displays. InkBeam is an unofficial pr
 
 ## Status
 
-The Android app builds and its tests pass, but this version has not yet been tried on hardware. There is no iOS version yet.
+The Android app builds and its tests pass, but this version has not yet been tried on hardware. The iOS app builds and launches, but NFC there needs a paid Apple Developer account and is untested ([details](docs/flutter-native-bridge.md#ios)).
 
 ## Run
 

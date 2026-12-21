@@ -6,6 +6,7 @@ The native side only finds tags and moves bytes. It knows nothing about any devi
 
 - **Dart:** `lib/data/nfc/`
 - **Android:** `android/app/src/main/kotlin/io/github/olyadowgal/inkbeam/`
+- **iOS:** `ios/Runner/NfcBridge.swift`
 
 ## Channels
 
@@ -43,6 +44,21 @@ Errors are `PlatformException` with code `tag_lost` (also used when Android has 
 - A `BroadcastReceiver` for adapter state changes re-arms reader mode.
 - Only the NFC permission.
 
-## iOS (later)
+## iOS
 
-Same channel contract, implemented with Core NFC. Open questions, to be answered on a real iPhone before any iOS work: whether iOS will connect to the display at all, and whether a send (about 30 seconds) fits reliably in one NFC session. Needs a paid Apple Developer account.
+**Experimental, not yet tried with a device.** Same channel contract, in `ios/Runner/NfcBridge.swift` with Core NFC.
+
+- A reader session starts when the app becomes active. iOS shows its own scan sheet, and a cancelled or timed-out session only restarts the next time the app becomes active.
+- `setTimeout` does nothing: Core NFC has no per-tag timeout.
+- The application identifier in `Info.plist` is a placeholder until tested.
+- Open questions: whether iOS connects to the display at all, and whether a send (about 30 seconds) fits in one session.
+
+### Signing
+
+NFC tag reading needs a paid Apple Developer account. `ios/Runner/Runner.entitlements` is not linked into the build; add the NFC Tag Reading capability in Xcode once you have such an account.
+
+Put your team ID in `ios/Flutter/Signing.xcconfig` (git-ignored):
+
+```
+DEVELOPMENT_TEAM = YOURTEAMID
+```

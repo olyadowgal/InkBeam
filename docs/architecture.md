@@ -9,7 +9,7 @@ InkBeam puts a photo on a battery-free NFC e-paper device. It is fully offline: 
 | NFC | Our own small platform bridge; protocol and image processing in Dart |
 | State | Cubit with SideEffects |
 | Devices | One driver per device family; a 400x400 four-colour display is the first |
-| Platforms | Android first. iOS later, not yet proven to work with the display |
+| Platforms | Android first. iOS experimental, not yet proven to work with the display |
 | Application id | `io.github.olyadowgal.inkbeam` |
 
 Rejected: a third-party NFC plugin (we need exact control of tag rediscovery), and Flutter screens over the Kotlin protocol (it would have to be rewritten in Swift).
