@@ -259,6 +259,17 @@ void main() {
         expect(tester.getCenter(checkbox).dy, closeTo(tester.getCenter(find.byType(AppLogo)).dy, 1));
       });
 
+      testWidgets('does not overflow sideways on a narrow screen with very large text', (tester) async {
+        // Tall enough that only horizontal overflow can happen.
+        useSurface(tester, const Size(320, 3000));
+        tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pumpState(tester, const UploadState(size: _size));
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CheckboxListTile), findsOneWidget);
+      });
+
       testWidgets('is left out, with the checkbox, on a short screen', (tester) async {
         useSurface(tester, const Size(320, 568));
         await pumpState(tester, const UploadState(size: _size));
