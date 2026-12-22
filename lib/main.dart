@@ -48,6 +48,6 @@ class _InkBeamAppState extends State<InkBeamApp> {
       RepositoryProvider(create: (_) => CameraRepository()),
       RepositoryProvider.value(value: widget.settings),
     ],
-    child: MaterialApp.router(title: 'InkBeam', theme: appTheme, routerConfig: _router),
+    child: MaterialApp.router(title: 'InkBeam', theme: lightTheme, darkTheme: darkTheme, routerConfig: _router),
   );
 }
