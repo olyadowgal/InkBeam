@@ -142,6 +142,13 @@ void main() {
         expect(await repository.takePhoto(), '/tmp/shot.jpg');
       });
 
+      test('throws when no camera is open, and later calls still run', () async {
+        await expectLater(repository.takePhoto(), throwsA(isA<CameraException>()));
+        await repository.open(front: false);
+
+        expect(await repository.takePhoto(), '/tmp/shot.jpg');
+      });
+
       test('finishes before a following `close` releases the camera', () async {
         final shot = Completer<XFile>();
         when(() => platform.takePicture(any())).thenAnswer((_) => shot.future);
@@ -168,6 +175,13 @@ void main() {
         expect(log, ['create b', 'dispose 1']);
       });
 
+      test('completes even if the camera cannot be released', () async {
+        when(() => platform.dispose(any())).thenAnswer((_) async => throw CameraException('busy', 'no'));
+        await repository.open(front: false);
+
+        await expectLater(repository.close(), completes);
+      });
+
       test('does nothing when no camera is open', () async {
         await repository.close();
 
@@ -176,6 +190,10 @@ void main() {
     });
 
     group('`discard`', () {
+      test('completes when the file is already gone', () async {
+        await expectLater(repository.discard('${Directory.systemTemp.path}/inkbeam-missing.jpg'), completes);
+      });
+
       test('deletes the file', () async {
         final directory = await Directory.systemTemp.createTemp();
         addTearDown(() => directory.delete(recursive: true));

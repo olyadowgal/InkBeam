@@ -8,3 +8,4 @@ local.properties
 .dart_tool/
 .flutter-plugins*
 *.iml
+coverage/

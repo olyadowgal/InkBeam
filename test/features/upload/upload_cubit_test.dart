@@ -190,6 +190,15 @@ void main() {
       expect: () => [_status(UploadStatus.nfcOff)],
     );
 
+    blocTest<UploadCubit, UploadState>(
+      'stays usable when the availability cannot be read',
+      setUp: () => when(() => nfc.availability()).thenAnswer((_) async => throw PlatformException(code: 'failed')),
+      build: build,
+      act: (cubit) => cubit.onScreenOpened(),
+      expect: () => <UploadState>[],
+      errors: () => isEmpty,
+    );
+
     final lost = _MockImage();
     blocTest<UploadCubit, UploadState>(
       'shows the photo recovered after the activity was destroyed',
@@ -973,6 +982,26 @@ void main() {
         verify(() => settings.saveScreenSize(bigger)).called(1);
         verifyNothingSent();
       },
+    );
+
+    blocTest<UploadCubit, UploadState>(
+      'a new size that cannot be saved is still used',
+      setUp: () {
+        when(() => driver.probe(any())).thenAnswer((_) async => _info(bigger));
+        when(() => settings.saveScreenSize(any())).thenAnswer((_) async => throw Exception('disk full'));
+      },
+      build: build,
+      seed: () => const UploadState(size: _size),
+      act: (cubit) async {
+        await cubit.onScreenOpened();
+        await discover(tag);
+      },
+      expect: () => [
+        _status(UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.reading),
+        const UploadState(size: bigger, status: UploadStatus.needPhoto),
+      ],
+      errors: () => isEmpty,
     );
 
     blocTest<UploadCubit, UploadState>(
