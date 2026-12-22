@@ -8,11 +8,13 @@ import 'package:inkbeam/arch/bloc_side_effect_handler.dart';
 import 'package:inkbeam/domain/models/captured_photo.dart';
 import 'package:inkbeam/domain/models/look.dart';
 import 'package:inkbeam/router.dart';
+import 'package:inkbeam/widgets/app_logo.dart';
 
 import '../cubit/upload_cubit.dart';
 import '../widgets/crop_view.dart';
 
 part '../resources/upload_strings.dart';
+part '../widgets/app_header.dart';
 part '../widgets/filter_controls.dart';
 part '../widgets/filter_slider.dart';
 
@@ -38,8 +40,17 @@ class UploadView extends StatelessWidget {
           child: BlocBuilder<UploadCubit, UploadState>(
             builder: (context, state) {
               final cubit = context.read<UploadCubit>();
+              // A short screen has no room for the header next to the picture.
+              final showHeader = MediaQuery.sizeOf(context).height >= 600;
               return Column(
                 children: [
+                  if (showHeader) ...[
+                    _AppHeader(
+                      sendTestPattern: state.sendTestPattern,
+                      onTestPatternToggled: cubit.onTestPatternToggled,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 8,
@@ -77,13 +88,6 @@ class UploadView extends StatelessWidget {
                   const SizedBox(height: 8),
                   // The refresh reports no progress.
                   LinearProgressIndicator(value: state.status == UploadStatus.refreshing ? null : state.progress),
-                  if (kDebugMode)
-                    CheckboxListTile(
-                      title: const Text(_Strings.sendTestPattern),
-                      value: state.sendTestPattern,
-                      onChanged: (on) => cubit.onTestPatternToggled(on ?? false),
-                      controlAffinity: ListTileControlAffinity.leading,
-                    ),
                 ],
               );
             },

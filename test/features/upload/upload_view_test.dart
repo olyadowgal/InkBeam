@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:inkbeam/app_theme.dart';
 import 'package:inkbeam/data/nfc/nfc_service.dart';
 import 'package:inkbeam/data/photo_repository.dart';
 import 'package:inkbeam/data/settings_repository.dart';
@@ -21,6 +22,7 @@ import 'package:inkbeam/features/upload/view/upload_page.dart';
 import 'package:inkbeam/features/upload/view/upload_view.dart';
 import 'package:inkbeam/features/upload/widgets/crop_view.dart';
 import 'package:inkbeam/router.dart';
+import 'package:inkbeam/widgets/app_logo.dart';
 import 'package:mocktail/mocktail.dart';
 
 class _MockCubit extends MockCubit<UploadState> implements UploadCubit {}
@@ -226,6 +228,65 @@ void main() {
       await tester.pump();
 
       expect(find.text('No app on this phone can choose photos'), findsOneWidget);
+    });
+
+    group('header', () {
+      testWidgets('shows the logo and the app name at the top left, above the buttons', (tester) async {
+        await pumpState(tester, const UploadState(size: _size));
+
+        final middle = tester.getSize(find.byType(UploadView)).width / 2;
+        final buttonTop = tester.getTopLeft(find.widgetWithText(FilledButton, 'Choose photo')).dy;
+        for (final part in [find.byType(AppLogo), find.text('InkBeam')]) {
+          expect(part, findsOneWidget);
+          expect(tester.getTopLeft(part).dy, lessThan(buttonTop));
+          expect(tester.getBottomRight(part).dx, lessThan(middle));
+        }
+      });
+
+      void useSurface(WidgetTester tester, Size size) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+      }
+
+      testWidgets('puts the test pattern checkbox at the right of the header', (tester) async {
+        useSurface(tester, const Size(360, 640));
+        await pumpState(tester, const UploadState(size: _size));
+
+        final checkbox = find.byType(CheckboxListTile);
+        expect(checkbox, findsOneWidget);
+        expect(tester.getTopLeft(checkbox).dx, greaterThanOrEqualTo(tester.getBottomRight(find.text('InkBeam')).dx));
+        expect(tester.getCenter(checkbox).dy, closeTo(tester.getCenter(find.byType(AppLogo)).dy, 1));
+      });
+
+      testWidgets('is left out, with the checkbox, on a short screen', (tester) async {
+        useSurface(tester, const Size(320, 568));
+        await pumpState(tester, const UploadState(size: _size));
+
+        expect(find.byType(AppLogo), findsNothing);
+        expect(find.text('InkBeam'), findsNothing);
+        expect(find.byType(CheckboxListTile), findsNothing);
+      });
+
+      for (final size in const [Size(320, 568), Size(360, 640)]) {
+        for (final (name, theme) in [('light', lightTheme), ('dark', darkTheme)]) {
+          testWidgets('fits ${size.width} x ${size.height} with large text in the $name theme', (tester) async {
+            useSurface(tester, size);
+            tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+            addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+            whenListen(cubit, const Stream<UploadState>.empty(), initialState: const UploadState(size: _size));
+
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme,
+                home: BlocProvider<UploadCubit>.value(value: cubit, child: const UploadView()),
+              ),
+            );
+
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
     });
 
     group('filters', () {

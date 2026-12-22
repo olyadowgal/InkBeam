@@ -26,6 +26,7 @@ lib/
 ├── main.dart
 ├── router.dart
 ├── app_theme.dart
+├── widgets/                # Shared widgets: the app logo
 ├── features/
 │   ├── camera/             # Viewfinder screen, takes one photo
 │   └── upload/

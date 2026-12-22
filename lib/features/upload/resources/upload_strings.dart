@@ -1,6 +1,7 @@
 part of '../view/upload_view.dart';
 
 abstract final class _Strings {
+  static const appName = 'InkBeam';
   static const choosePhoto = 'Choose photo';
   static const takePhoto = 'Take photo';
   static const sendTestPattern = 'Send test pattern';
