@@ -16,6 +16,8 @@ void main() {
       expect(theme.colorScheme.brightness, brightness);
       expect(theme.colorScheme.surface, background);
       expect(theme.scaffoldBackgroundColor, background);
+      expect(theme.colorScheme.onSurface, ink);
+      expect(theme.colorScheme.onSurfaceVariant, ink);
       expect(theme.colorScheme.primary, ink);
       expect(theme.colorScheme.secondaryContainer, ink);
       expect(theme.colorScheme.onPrimary, onInk);

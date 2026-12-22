@@ -15,11 +15,20 @@ final ThemeData darkTheme = _theme(
 );
 
 ThemeData _theme(Brightness brightness, {required Color background, required Color ink, required Color onInk}) {
-  final colors = ColorScheme.fromSeed(
-    seedColor: ink,
-    brightness: brightness,
-    dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
-  ).copyWith(surface: background, primary: ink, onPrimary: onInk, secondaryContainer: ink, onSecondaryContainer: onInk);
+  final colors =
+      ColorScheme.fromSeed(
+        seedColor: ink,
+        brightness: brightness,
+        dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+      ).copyWith(
+        surface: background,
+        onSurface: ink,
+        onSurfaceVariant: ink,
+        primary: ink,
+        onPrimary: onInk,
+        secondaryContainer: ink,
+        onSecondaryContainer: onInk,
+      );
   return ThemeData(
     colorScheme: colors,
     scaffoldBackgroundColor: background,
