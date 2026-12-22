@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#1B1B1B</color>
+    <!-- The screen background of the light theme. -->
+    <color name="launch_background">#F7F4EC</color>
+</resources>

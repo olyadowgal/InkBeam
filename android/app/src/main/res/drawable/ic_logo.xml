@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo of lib/widgets/app_logo.dart, for the launch screen. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <path
+        android:fillColor="#1B1B1B"
+        android:pathData="M9,0h22a9,9 0,0 1,9 9v22a9,9 0,0 1,-9 9h-22a9,9 0,0 1,-9 -9v-22a9,9 0,0 1,9 -9z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M8,8h11v11h-11z" />
+    <path android:fillColor="#F2C200" android:pathData="M21,8h11v11h-11z" />
+    <path android:fillColor="#D32F2F" android:pathData="M8,21h11v11h-11z" />
+    <path android:fillColor="#777777" android:pathData="M21,21h11v11h-11z" />
+</vector>
